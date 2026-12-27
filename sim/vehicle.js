@@ -17,7 +17,7 @@ class Quad {
     this.p = pos.slice(); this.v = [0, 0, 0]; this.q = G.m.qyaw(yaw); this.w = [0, 0, 0];
     this.f = [0, 0, 0, 0];
     this.scale = P.ms.map(() => 1 + 0.03 * clamp(rng.n(), -2, 2)); // motors never match the datasheet
-    this.sf = [0, 0, G.g]; this.crash = null; this.pad = pos[2];
+    this.dv = [0, 0, 0]; this.dn = 0; this.sf = [0, 0, G.g]; this.crash = null; this.pad = pos[2];
   }
   deriv(s, wind) {
     const f = s.f, R = rotm(s.q), T = f[0] + f[1] + f[2] + f[3];
@@ -26,26 +26,28 @@ class Quad {
     let tx = 0, ty = 0, tz = 0;
     for (let i = 0; i < 4; i++) { tx += P.a * P.my[i] * f[i]; ty -= P.a * P.mx[i] * f[i]; tz += P.c * P.ms[i] * f[i]; }
     const w = s.w, gy = cross(w, [P.J[0] * w[0], P.J[1] * w[1], P.J[2] * w[2]]);
-    return { p: s.v, v: [nonGrav[0], nonGrav[1], nonGrav[2] - G.g], ng: nonGrav,
+    return { p: s.v, v: [nonGrav[0], nonGrav[1], nonGrav[2] - G.g],
       q: qmul(s.q, [0, w[0] / 2, w[1] / 2, w[2] / 2]),
       w: [(tx - gy[0] - 2e-4 * w[0]) / P.J[0], (ty - gy[1] - 2e-4 * w[1]) / P.J[1], (tz - gy[2] - 4e-4 * w[2]) / P.J[2]] };
   }
   step(cmd, wind, dt) { // RK4 on the rigid body, exact first-order lag on the motors
     const k = 1 - Math.exp(-dt / P.tau);
     for (let i = 0; i < 4; i++) this.f[i] += k * (clamp(cmd[i], P.fmin, P.fmax) * this.scale[i] - this.f[i]);
-    const s0 = { p: this.p, v: this.v, q: this.q, w: this.w, f: this.f };
+    const v0 = this.v, s0 = { p: this.p, v: this.v, q: this.q, w: this.w, f: this.f };
     const go = (d, h) => ({ p: add(s0.p, mul(d.p, h)), v: add(s0.v, mul(d.v, h)), q: s0.q.map((x, i) => x + d.q[i] * h), w: add(s0.w, mul(d.w, h)), f: s0.f });
     const a = this.deriv(s0, wind), b = this.deriv(go(a, dt / 2), wind), c = this.deriv(go(b, dt / 2), wind), d = this.deriv(go(c, dt), wind);
     const mix = key => a[key].map((x, i) => (x + 2 * b[key][i] + 2 * c[key][i] + d[key][i]) / 6);
     this.p = add(this.p, mul(mix('p'), dt)); this.v = add(this.v, mul(mix('v'), dt)); this.w = add(this.w, mul(mix('w'), dt));
     this.q = qnorm(this.q.map((x, i) => x + mix('q')[i] * dt));
-    let ng = a.ng;
     if (this.p[2] <= this.pad && this.v[2] <= 0) { // resting on the pad, or hitting the ground
       if (norm(this.v) > 2) this.crash = 'hit the ground';
-      this.p[2] = this.pad; this.v = [0, 0, 0]; this.w = [0, 0, 0]; ng = [0, 0, G.g];
+      this.p[2] = this.pad; this.v = [0, 0, 0]; this.w = [0, 0, 0];
     }
-    this.sf = rtmul(rotm(this.q), ng); // what an ideal accelerometer feels
+    // What an ideal accelerometer feels, averaged between readings so that knocks on the pad are not missed.
+    const f = mul(sub(this.v, v0), 1 / dt); f[2] += G.g;
+    this.dv = add(this.dv, rtmul(rotm(this.q), f)); this.dn++;
   }
+  readAccel() { if (this.dn) this.sf = mul(this.dv, 1 / this.dn); this.dv = [0, 0, 0]; this.dn = 0; return this.sf; }
 }
 
 // Mean wind with a height profile, first-order Dryden-style turbulence, and random "1-cosine" gusts.
@@ -88,7 +90,7 @@ class Sensors {
   imu(q, dt) {
     const S = G.sensorSpec, k = this.k, r = this.r, h = Math.sqrt(dt);
     this.ba = add(this.ba, r.v(S.accWalk * k * h)); this.bg = add(this.bg, r.v(S.gyroWalk * k * h));
-    return { a: add(add(q.sf, this.ba), r.v(S.acc * k)), w: add(add(q.w, this.bg), r.v(S.gyro * k)) };
+    return { a: add(add(q.readAccel(), this.ba), r.v(S.acc * k)), w: add(add(q.w, this.bg), r.v(S.gyro * k)) };
   }
   gps(q, dt) {
     const S = G.sensorSpec, k = this.k, r = this.r, l = Math.exp(-dt / S.gpsTau);

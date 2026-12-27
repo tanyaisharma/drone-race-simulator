@@ -14,7 +14,7 @@ class EKF {
     this.P = new Float64Array(N * N); this.T = new Float64Array(N * N);
     const sd = [.05, .05, .05, .02, .02, .02, .03, .03, .05, ...Array(3).fill(S.accBias * k), ...Array(3).fill(S.gyroBias * k), S.baroBias * k, ...Array(3).fill(S.gpsDrift * k)];
     sd.forEach((s, i) => this.P[i * N + i] = s * s);
-    this.stats = {}; for (const n of ['gps', 'baro', 'mag', 'camera']) this.stats[n] = { used: 0, rejected: 0, nis: 0, dim: 0, last: -9, run: 0 };
+    this.stats = {}; for (const n of ['gps', 'baro', 'mag', 'camera', 'pad']) this.stats[n] = { used: 0, rejected: 0, nis: 0, dim: 0, last: -9, run: 0 };
   }
   predict(imu, dt) {
     const S = G.sensorSpec, k = this.k, P = this.P, T = this.T;
@@ -71,6 +71,10 @@ class EKF {
     this.p = add(this.p, g(0)); this.v = add(this.v, g(3)); this.q = qnorm(qmul(this.q, qexp(g(6))));
     this.ba = add(this.ba, g(9)); this.bg = add(this.bg, g(12)); this.bb += dx[15]; this.gb = add(this.gb, g(16));
     return true;
+  }
+  onPad(pad) { // sitting still on a surveyed pad: position and velocity are known, so drift can be learned
+    const H = [0, 1, 2, 3, 4, 5].map(i => [[i, 1]]), y = [...sub(pad, this.p), ...mul(this.v, -1)];
+    return this.update('pad', H, y, y.map((_, i) => y.map((_, j) => i === j ? (i < 3 ? 0.02 : 0.01) ** 2 : 0)), 0);
   }
   gps(z, t) {
     const S = G.sensorSpec, k = this.k, sd = [S.gpsH, S.gpsH, S.gpsV, S.gpsVel, S.gpsVel, S.gpsVel];

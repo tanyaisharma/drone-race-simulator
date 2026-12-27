@@ -7,7 +7,7 @@ const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const cfg = { ...G.defaults };
 const presets = {
   'Race day': {}, 'Storm': { wind: 14, gust: 12 }, 'Noisy, no camera': { camera: false, noise: 3 },
-  'Raw GPS': { nav: 'raw' }, 'Too fast': { pace: 2.2, wind: 8 },
+  'Raw GPS': { nav: 'raw' }, 'Flat out': { pace: 2.2, wind: 8 },
 };
 const live = new Set(['wind', 'gust', 'nav', 'gps', 'camera', 'baro', 'mag']);
 const units = { pace: x => x.toFixed(1) + '×', wind: x => x + ' m/s', gust: x => x + ' m/s', noise: x => x + '×' };

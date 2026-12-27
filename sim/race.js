@@ -15,7 +15,7 @@ class Race {
     this.sensors = new G.Sensors(c, new Rng(c.seed * 7 + 3));
     this.ekf = new G.EKF(this.course.start, this.course.yaw, c.noise);
     this.ctl = new G.Controller();
-    this.k = 0; this.t = 0; this.s = 0; this.next = 0; this.total = c.laps * this.course.gates.length;
+    this.k = 0; this.t = 0; this.s = 0; this.rate = 1; this.next = 0; this.total = c.laps * this.course.gates.length;
     this.results = []; this.lapTimes = []; this.done = false; this.outcome = null; this.finish = null;
     this.lastGps = null; this.seen = []; this.log = [];
     this.sum = { n: 0, est: 0, trk: 0, nees: 0, gps: 0, ng: 0, wind: 0, vmax: 0 };
@@ -36,6 +36,7 @@ class Race {
     q.step(this.ctl.cmd, wind, DT); this.t += DT;
     if (k % 2 === 0) { // 250 Hz flight software
       const dt = 2 * DT, imu = this.sensors.imu(q, dt); e.predict(imu, dt);
+      if (!flying && k % 20 === 4) e.onPad(this.course.start);
       if (c.baro && k % 20 === 0) e.baro(this.sensors.baro(q), this.t);
       if (c.mag && k % 20 === 10) e.mag(this.sensors.mag(q), this.t);
       if (k % 50 === 0) {
@@ -52,10 +53,11 @@ class Race {
       const est = this.est = this.estimate();
       // Reference governor: if the drone falls behind along the line, the plan waits for it.
       const r0 = this.traj.at(this.s), sp = norm(r0.v), along = sp > 1 ? dot(sub(r0.p, est.p), r0.v) / sp : 0;
-      const rate = flying ? clamp(1 - 0.45 * Math.max(0, along - 0.4), 0.35, 1) : 0;
+      const want = clamp(1 - 0.45 * Math.max(0, along - 0.4), 0.35, 1);
+      const dr = flying ? clamp(want - this.rate, -3 * dt, 3 * dt) : 0, rate = flying ? this.rate += dr : 0; // eased, so the reference never jumps
       this.s = Math.min(this.traj.total, this.s + rate * dt);
       const r = this.traj.at(this.s), look = this.traj.at(this.s + 0.7);
-      this.ref = { p: r.p, v: r.v.map(x => x * rate), a: r.a.map(x => x * rate * rate), j: r.j.map(x => x * rate ** 3), i: r.i };
+      this.ref = { p: r.p, v: r.v.map(x => x * rate), a: r.a.map((x, i) => x * rate * rate + r.v[i] * dr / dt), j: r.j.map(x => x * rate ** 3), i: r.i };
       const d = sub(look.p, r.p); // look into the turn so the camera finds the next gate early
       this.yawRef = Math.hypot(d[0], d[1]) > 0.8 ? Math.atan2(d[1], d[0]) : this.yawRef ?? this.course.yaw;
       this.ctl.step(est, this.ref, this.yawRef, dt, flying);
