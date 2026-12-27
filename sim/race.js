@@ -1,0 +1,102 @@
+// Wires everything together, runs the clock and referees the race.
+(() => {
+const G = globalThis.GNC, { sub, dot, norm, clamp, Rng } = G.m;
+const DT = 0.002, HOLD = 2; // 500 Hz physics, 2 s on the pad before launch
+G.DT = DT;
+G.defaults = { course: 'paddock', laps: 2, pace: 1, wind: 5, windDir: 0.7, gust: 4, noise: 1, seed: 7, gps: true, camera: true, baro: true, mag: true, nav: 'ekf' };
+
+class Race {
+  constructor(cfg = {}) {
+    const c = this.cfg = { ...G.defaults, ...cfg };
+    this.course = G.course(c.course, c.seed);
+    this.traj = G.plan(this.course, c.laps, c.pace, [c.course, c.course === 'random' ? c.seed : 0, c.laps, c.pace].join());
+    this.quad = new G.Quad(this.course.start, this.course.yaw, new Rng(c.seed * 7 + 1));
+    this.windModel = new G.Wind(c, new Rng(c.seed * 7 + 2));
+    this.sensors = new G.Sensors(c, new Rng(c.seed * 7 + 3));
+    this.ekf = new G.EKF(this.course.start, this.course.yaw, c.noise);
+    this.ctl = new G.Controller();
+    this.k = 0; this.t = 0; this.s = 0; this.next = 0; this.total = c.laps * this.course.gates.length;
+    this.results = []; this.lapTimes = []; this.done = false; this.outcome = null; this.finish = null;
+    this.lastGps = null; this.seen = []; this.log = [];
+    this.sum = { n: 0, est: 0, trk: 0, nees: 0, gps: 0, ng: 0, wind: 0, vmax: 0 };
+    this.ref = this.traj.at(0); this.est = this.estimate();
+  }
+  estimate() {
+    const e = this.ekf, q = this.quad, nav = this.cfg.nav;
+    if (nav === 'truth') return { p: q.p, v: q.v, q: q.q, w: q.w, sf: q.sf };
+    if (nav === 'raw' && this.lastGps) return { p: this.lastGps.p, v: this.lastGps.v, q: e.q, w: e.w, sf: e.sf };
+    return { p: e.p, v: e.v, q: e.q, w: e.w, sf: e.sf };
+  }
+  gate(i) { return this.course.gates[i % this.course.gates.length]; }
+  step() {
+    if (this.done) return;
+    const c = this.cfg, q = this.quad, e = this.ekf, k = this.k++, prev = q.p;
+    const flying = this.t >= HOLD;
+    const wind = this.windModel.step(DT, q.p, q.v);
+    q.step(this.ctl.cmd, wind, DT); this.t += DT;
+    if (k % 2 === 0) { // 250 Hz flight software
+      const dt = 2 * DT, imu = this.sensors.imu(q, dt); e.predict(imu, dt);
+      if (c.baro && k % 20 === 0) e.baro(this.sensors.baro(q), this.t);
+      if (c.mag && k % 20 === 10) e.mag(this.sensors.mag(q), this.t);
+      if (k % 50 === 0) {
+        const z = this.sensors.gps(q, 50 * DT);
+        if (c.gps) { this.lastGps = z; e.gps(z, this.t); const d = norm(sub(z.p, q.p)); this.sum.gps += d * d; this.sum.ng++; }
+      }
+      if (c.camera && k % 16 === 0) { // about 31 Hz, looking for the next two gates
+        this.seen = [];
+        for (let i = this.next; i < Math.min(this.next + 2, this.total); i++) {
+          const g = this.gate(i), z = this.sensors.camera(q, g);
+          if (z && e.camera(z, g.p, this.t)) this.seen.push(i % this.course.gates.length);
+        }
+      }
+      const est = this.est = this.estimate();
+      // Reference governor: if the drone falls behind along the line, the plan waits for it.
+      const r0 = this.traj.at(this.s), sp = norm(r0.v), along = sp > 1 ? dot(sub(r0.p, est.p), r0.v) / sp : 0;
+      const rate = flying ? clamp(1 - 0.45 * Math.max(0, along - 0.4), 0.35, 1) : 0;
+      this.s = Math.min(this.traj.total, this.s + rate * dt);
+      const r = this.traj.at(this.s), look = this.traj.at(this.s + 0.7);
+      this.ref = { p: r.p, v: r.v.map(x => x * rate), a: r.a.map(x => x * rate * rate), j: r.j.map(x => x * rate ** 3), i: r.i };
+      const d = sub(look.p, r.p); // look into the turn so the camera finds the next gate early
+      this.yawRef = Math.hypot(d[0], d[1]) > 0.8 ? Math.atan2(d[1], d[0]) : this.yawRef ?? this.course.yaw;
+      this.ctl.step(est, this.ref, this.yawRef, dt, flying);
+    }
+    this.referee(prev, flying);
+    if (flying && k % 10 === 0) this.record(wind);
+  }
+  referee(a, flying) {
+    const b = this.quad.p, S = G.gateSize, rad = G.vehicle.radius, end = (o, why) => { this.done = true; this.outcome = o; this.why = why; };
+    if (this.quad.crash || this.quad.p.some(x => !isFinite(x))) return end('crash', this.quad.crash || 'lost control');
+    const gs = this.course.gates;
+    for (let i = 0; i < gs.length; i++) {
+      const g = gs[i], da = dot(sub(a, g.p), g.n), db = dot(sub(b, g.p), g.n);
+      if (da * db > 0 || da === db) continue;
+      const f = da / (da - db), x = sub([0, 1, 2].map(j => a[j] + f * (b[j] - a[j])), g.p);
+      const off = Math.max(Math.abs(dot(x, g.l)), Math.abs(x[2]));
+      if (off > S.inner - rad && off < S.outer + rad) { this.hitGate = i; return end('crash', `clipped gate ${i + 1}`); }
+      if (off <= S.inner - rad && db > da && this.next < this.total && i === this.next % gs.length) this.score(true, norm(x));
+    }
+    // The plan is well past the gate and we never went through it: a miss.
+    if (this.next < this.total && this.s > this.traj.t0[this.next + 1] + 0.8) this.score(false, null);
+    if (this.finish !== null && this.t > this.finish + 1.2) return end(this.results.every(r => r.ok) ? 'clean' : 'missed', `${this.results.filter(r => !r.ok).length} missed`);
+    if (this.t > HOLD + 3 * this.traj.total + 10) end('timeout', 'ran out of time');
+  }
+  score(ok, off) {
+    const t = this.t - HOLD; this.results.push({ gate: this.next, ok, off, t }); this.next++;
+    if (this.next % this.course.gates.length === 0) this.lapTimes.push(t - this.lapTimes.reduce((x, y) => x + y, 0));
+    if (this.next === this.total) { this.finish = this.t; this.time = t; }
+  }
+  record(wind) {
+    const q = this.quad, e = this.ekf, s = this.sum, sg = e.sigma();
+    const est = norm(sub(e.p, q.p)), trk = norm(sub(this.ref.p, q.p)), wx = Math.hypot(wind[0] - this.ctl.wind[0], wind[1] - this.ctl.wind[1]), sp = norm(q.v);
+    s.n++; s.est += est * est; s.trk += trk * trk; s.nees += e.nees(q.p); s.wind += wx * wx; s.vmax = Math.max(s.vmax, sp);
+    this.log.push({ t: this.t - HOLD, est, trk, sig: Math.hypot(...sg), speed: sp, wind: Math.hypot(wind[0], wind[1]), windEst: Math.hypot(this.ctl.wind[0], this.ctl.wind[1]), gps: this.lastGps ? norm(sub(this.lastGps.p, q.p)) : null });
+  }
+  run() { while (!this.done) this.step(); return this.summary(); }
+  summary() {
+    const s = this.sum, r = x => Math.sqrt(x / Math.max(1, s.n));
+    return { outcome: this.outcome, why: this.why, time: this.time ?? null, passed: this.results.filter(x => x.ok).length, total: this.total, laps: this.lapTimes,
+      est: r(s.est), trk: r(s.trk), wind: r(s.wind), nees: s.nees / Math.max(1, s.n), gps: s.ng ? Math.sqrt(s.gps / s.ng) : null, vmax: s.vmax, maxOff: Math.max(0, ...this.results.map(x => x.off || 0)) };
+  }
+}
+G.Race = Race; G.HOLD = HOLD;
+})();
