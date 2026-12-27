@@ -56,7 +56,24 @@ const unit = () => {
   const p = new G.Race({ ...still, nav: 'truth' }).run(); check('perfect sensors, no wind: clean', p.outcome === 'clean' && p.trk < 0.15, `tracking ${p.trk.toFixed(3)} m`);
 };
 
-// Monte Carlo on seeds 101 and up; gains were tuned on seeds 1 to 12.
+// Regressions for crashes seen with the sliders turned up.
+const regress = () => {
+  let worst = 0; for (let s = 101; s < 121; s++) { const r = new G.Race({ seed: s, noise: 5 }); while (r.t < G.HOLD) r.step(); worst = Math.max(worst, norm(sub(r.ekf.p, r.quad.p))); }
+  check('estimate stays put on the pad at 5x noise', worst < 0.05, `worst ${(worst * 100).toFixed(1)} cm`);
+  const bump = new G.Quad([0, 0, 0.12], 0, { n: () => 0 }); bump.p[2] = 0.1205; bump.v = [0.8, 0, -0.9]; let felt = [0, 0, 0];
+  for (let i = 0; i < 4; i++) { bump.step([0, 0, 0, 0], [0, 0, 0], G.DT); const f = bump.readAccel(); felt = [felt[0] + f[0] * G.DT, felt[1], felt[2] + (f[2] - G.g) * G.DT]; }
+  check('accelerometer feels a bump on the pad', Math.abs(felt[0] + 0.8) < 0.02 && Math.abs(felt[2] - 0.9) < 0.02, `felt ${felt[0].toFixed(2)}, ${felt[2].toFixed(2)} m/s`);
+  const ctl = new G.Controller(); let extra = 0;
+  for (const t of [[0.6, 0, 0], [0, -0.6, 0.1], [0.5, 0.5, 0], [-0.4, 0.6, -0.1]]) for (const T of [2, 3, 5]) extra = Math.max(extra, ctl.mix(T, t).reduce((x, y) => x + y) - T);
+  check('hard turns at low thrust add little lift', extra <= 4 * G.gains.air + 1e-6, `at most ${extra.toFixed(1)} N`);
+  for (const id of ['paddock', 'slalom', 'tower']) {
+    const tr = G.plan(G.course(id), 2, 2.2); let top = 0, low = 99;
+    for (let t = 0; t < tr.total; t += 0.01) { const r = tr.at(t), T = sub([r.a[0], r.a[1], r.a[2] + G.g], G.drag(r.v).map(x => x / G.vehicle.m)); top = Math.max(top, norm(T)); low = Math.min(low, T[2]); }
+    check(`${id}: fastest line leaves thrust in reserve`, top < 3 * G.g && low > G.dive - 0.4, `${(top / G.g).toFixed(2)} g of ${(4 * G.vehicle.fmax / G.vehicle.m / G.g).toFixed(1)} g, least lift ${low.toFixed(1)} m/s2`);
+  }
+};
+
+// Monte Carlo on seeds 101 and up; gains were tuned on seeds 1 to 60.
 const N = 40;
 const mc = (label, cfg, judge) => {
   const R = []; for (let s = 101; s < 101 + N; s++) R.push(new G.Race({ ...cfg, seed: s }).run());
@@ -64,8 +81,15 @@ const mc = (label, cfg, judge) => {
   const o = { clean, est: avg('est'), trk: avg('trk'), nees: avg('nees'), gps: avg('gps'), wind: avg('wind') };
   check(label.padEnd(26), judge(o), `clean ${(clean * 100).toFixed(1)}%, nav error ${o.est.toFixed(2)} m, tracking ${o.trk.toFixed(2)} m, NEES ${o.nees.toFixed(2)}, GPS error ${o.gps.toFixed(2)} m, wind error ${o.wind.toFixed(1)} m/s`);
 };
+const max = { noise: 5, pace: 2.2, wind: 16, gust: 14 }, all = ['paddock', 'slalom', 'tower', 'random'];
 const suites = {
-  unit,
+  unit: () => { unit(); regress(); },
+  noisy: () => { for (const c of all) mc(`noise 5x, ${c}`, { course: c, noise: 5 }, o => o.clean >= 0.95 && o.nees < 4.5); },
+  fastRandom: () => mc('pace 2.2x, random', { course: 'random', pace: 2.2 }, o => o.clean >= 0.95 && o.nees < 4.5),
+  fast: () => { for (const c of all.slice(0, 3)) mc(`pace 2.2x, ${c}`, { course: c, pace: 2.2 }, o => o.clean >= 0.95 && o.nees < 4.5); },
+  windy: () => { for (const c of all) mc(`wind 16, gusts 14, ${c}`, { course: c, wind: 16, gust: 14 }, o => o.clean >= 0.95 && o.nees < 4.5); },
+  max1: () => { for (const c of ['paddock', 'slalom']) mc(`everything at max, ${c}`, { course: c, ...max }, o => o.clean >= 0.85); },
+  max2: () => { for (const c of ['tower', 'random']) mc(`everything at max, ${c}`, { course: c, ...max }, o => o.clean >= 0.85); },
   courses: () => { for (const c of ['paddock', 'slalom']) mc(c, { course: c }, o => o.clean >= 0.95 && o.nees > 2 && o.nees < 4.2); },
   courses2: () => { for (const c of ['tower', 'random']) mc(c, { course: c }, o => o.clean >= 0.95 && o.nees > 2 && o.nees < 4.2); },
   stress: () => {

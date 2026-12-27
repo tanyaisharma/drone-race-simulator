@@ -25,27 +25,25 @@ Run the tests (Node if installed, otherwise the JavaScript engine built into mac
 | `sim/race.js` | Clock, sensor scheduling, gate referee, logging |
 | `viewer.js`, `index.html` | 3D view, controls, charts, 40-race batch |
 
-**Estimation.** The filter tracks position, velocity, attitude, accelerometer and gyro bias, barometer bias and slow GPS drift. The gate camera measures the vector to a gate at a known position, which corrects position and attitude and exposes the GPS drift.
+**Estimation.** While the drone waits on its pad, the known position and zero speed hold the estimate still. The filter tracks position, velocity, attitude, accelerometer and gyro bias, barometer bias and slow GPS drift. The gate camera measures the vector to a gate at a known position, which corrects position and attitude and exposes the GPS drift.
 
-**Guidance.** Segments are 7th-order polynomials, continuous through the 6th derivative. A coordinate search shortens the segment times; a uniform slow-down then enforces thrust, speed and body-rate limits. If the drone falls behind, the plan waits for it.
+**Guidance.** Segments are 7th-order polynomials, continuous through the 6th derivative. A coordinate search shortens the segment times; a uniform slow-down then enforces thrust, speed and body-rate limits, including the thrust needed to beat drag, with some kept in reserve for corrections. If the drone falls behind, the plan waits for it.
 
 **Control.** Position error sets a desired acceleration, which sets thrust and attitude. Planned jerk feeds the body rates forward. The accelerometer minus expected motor thrust gives drag, and drag gives the wind to lean against.
 
 ## Results
 
-Each row is 40 seeded races of 2 laps. Seeds 101 to 140 were not used for tuning.
+Clean races out of 100: 25 on each course, 2 laps, seeds 501 to 525, none of which were used for tuning.
 
 | Case | Clean races | Filter position error (RMS) |
 | --- | --- | --- |
-| Paddock, Slalom, Tower and Random courses | 100% on each | 5 to 6 cm |
-| Wind 10 m/s, gusts to 8 m/s | 100% | 6 cm |
-| Double sensor noise | 100% | 11 cm |
-| 1.5x pace | 100% | 6 cm |
-| Gate camera off | 100% | 22 cm |
-| Steering on raw GPS, no filter | 0% | GPS itself is about 1.4 m off |
-| Motion sensor only | 0% | about 30 m |
+| Default settings | 100 | 5 cm |
+| 5x sensor noise | 100 | 24 cm |
+| 2.2x pace | 100 | 5 cm |
+| Noise, pace, wind and gusts all at maximum | 95 | 24 cm |
+| Gate camera off with 3x noise | 48 | 49 cm |
 
-Rows after the first use the Paddock course. Around pace 2 and above the drone runs out of thrust margin and starts clipping gates.
+Without the camera nothing corrects slow GPS drift, so with poor sensors the error approaches the size of the gate opening. Steering on raw GPS or on the motion sensor alone fails every race in the test suite.
 
 ## Simplifications
 

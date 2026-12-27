@@ -1,7 +1,7 @@
 // Geometric tracking controller. Runs only on estimated state.
 (() => {
 const G = globalThis.GNC, { add, sub, mul, dot, cross, norm, unit, clamp, rotm, rmul, rtmul } = G.m;
-const K = G.gains = { p: 9, v: 5.5, i: 1.2, R: [14, 14, 4], w: [30, 30, 9], wind: 0.35, tan: 6 };
+const K = G.gains = { p: 9, v: 5.5, i: 1.2, R: [14, 14, 4], w: [30, 30, 9], wind: 0.35, tan: 6, floor: 5, air: 0.6 };
 
 class Controller {
   constructor() { this.I = [0, 0, 0]; this.wind = [0, 0, 0]; this.fEst = [0, 0, 0, 0]; this.yaw = null; this.cmd = [0, 0, 0, 0]; this.sat = false; }
@@ -23,9 +23,11 @@ class Controller {
     this.I = this.I.map((x, i) => clamp(x + ep[i] * dt * K.i, -2.5, 2.5));
     const drag = mul(G.drag(sub(est.v, this.wind)), 1 / V.m);
     const a = [0, 1, 2].map(i => ref.a[i] + K.p * ep[i] + K.v * ev[i] + this.I[i] - drag[i]);
-    a[2] = Math.max(a[2] + G.g, 2.5); // never ask for upside-down flight
+    a[2] = Math.max(a[2] + G.g, K.floor); // with too little lift the target tilt swings wildly on noise
     const lim = 0.88 * 4 * V.fmax / V.m, tilt = Math.min(1, K.tan * a[2] / (Math.hypot(a[0], a[1]) || 1)); // tilt cap
     a[0] *= tilt; a[1] *= tilt;
+    const hor = Math.hypot(a[0], a[1]), room = Math.sqrt(Math.max(0, lim ** 2 - a[2] ** 2)); // short of thrust: hold height first
+    if (hor > room) { a[0] *= room / hor; a[1] *= room / hor; }
     const n = norm(a), zb = mul(a, 1 / n);
     // desired attitude: thrust axis zb, nose toward yawRef
     if (this.yaw === null) this.yaw = yawRef;
@@ -45,6 +47,9 @@ class Controller {
   mix(T, t) { // roll and pitch authority first, then thrust, then yaw
     const V = G.vehicle, k = 1 / (4 * V.a);
     let rp = V.mx.map((x, i) => (t[0] * V.my[i] - t[1] * x) * k);
+    // Turning at low thrust means speeding some motors up. Cap that extra lift, or a diving drone balloons upward.
+    const need = -Math.min(...rp), spare = Math.max(0, T / 4 - V.fmin) + K.air;
+    if (need > spare) rp = rp.map(x => x * spare / need);
     const span = Math.max(...rp) - Math.min(...rp), room = V.fmax - V.fmin;
     if (span > room) rp = rp.map(x => x * room / span);
     const base = clamp(T / 4, V.fmin - Math.min(...rp), V.fmax - Math.max(...rp)), f = rp.map(x => x + base);

@@ -36,8 +36,13 @@ class Trajectory {
   // by x keeps the path and divides velocity, acceleration and jerk by x, x^2 and x^3.
   slowdown(lim) {
     const s = [];
-    for (let i = 0; i < this.n; i++) for (let q = 0; q < 10; q++) s.push([norm(this.seg(i, q / 10, 1)), this.seg(i, q / 10, 2), norm(this.seg(i, q / 10, 3))]);
-    const ok = x => s.every(([v, a, j]) => { const f = Math.hypot(a[0] / x ** 2, a[1] / x ** 2, a[2] / x ** 2 + G.g); return v / x <= lim.v && f <= lim.f && j / x ** 3 <= lim.w * f && a[2] / x ** 2 + G.g > 3; });
+    for (let i = 0; i < this.n; i++) for (let q = 0; q < 10; q++) s.push([this.seg(i, q / 10, 1), this.seg(i, q / 10, 2), norm(this.seg(i, q / 10, 3))]);
+    const ok = x => s.every(([v, a, j]) => {
+      const A = [a[0] / x ** 2, a[1] / x ** 2, a[2] / x ** 2 + G.g], f = norm(A), V = v.map(k => k / x);
+      if (norm(V) > lim.v || f > lim.f || j / x ** 3 > lim.w * f || A[2] < lim.dive) return false;
+      const T = sub(A, G.drag(V).map(k => k / G.vehicle.m)), n = norm(T); // thrust must also overcome drag
+      return n <= lim.t && T[2] >= lim.up * n && T[2] >= lim.dive;
+    });
     let lo = 0.2, hi = 1; while (!ok(hi)) { lo = hi; hi *= 1.5; }
     for (let k = 0; k < 12; k++) { const m = (lo + hi) / 2; if (ok(m)) hi = m; else lo = m; }
     return hi;
@@ -78,7 +83,10 @@ const guess = (pts, lim) => {
   });
   return d.map((x, i) => 2 * norm(x) / (v[i] + v[i + 1]));
 };
-const limits = pace => ({ f: G.g * (1 + pace), v: 14 * Math.sqrt(pace), w: 5 + 1.5 * pace });
+// Margins held back for corrections: t is about three quarters of full thrust, up limits tilt, and dive is the
+// least upward thrust (m/s^2). Near free fall the motors idle and steadying the drone would push it upward.
+G.dive = 5;
+const limits = pace => ({ f: G.g * (1 + pace), v: 14 * Math.sqrt(pace), w: 5 + 1.5 * pace, t: 2.9 * G.g, up: 0.3, dive: G.dive });
 const line = (start, g, laps) => {
   const last = g[(laps * g.length - 1) % g.length], prev = g[g.length - 2].p, pts = [start];
   for (let l = 0; l < laps; l++) for (const x of g) pts.push(x.p);
@@ -124,9 +132,19 @@ G.plan = (course, laps, pace, key) => {
   if (key && cache.has(key)) return cache.get(key);
   const g = course.gates, n = g.length, lim = limits(pace), T1 = optimise(course.start, g, lim), pts = line(course.start, g, laps);
   const T = pts.slice(1).map((_, i) => i === 0 ? T1[0] : T1[1 + (i - 1) % n]); // start leg, then the lap repeated
-  T[T.length - 1] = 1.6 * 9 / (0.5 * lim.v) + 0.8; // run-off after the last gate
-  let tr = new Trajectory(pts, T);
-  tr = new Trajectory(pts, T.map(t => t * tr.slowdown(lim)));
+  // Run-off: brake after the last gate, bending away if straight on would meet another gate or the ground.
+  const last = g[(laps * n - 1) % n], far = 0.055 * lim.v ** 2; let tr, best = -Infinity, x0 = 0;
+  search: for (const [time, up] of [[2.5, 0.5], [2, 3], [1.6, 5]]) for (const turn of [0, 0.6, -0.6, 1.2, -1.2]) {
+    pts[pts.length - 1] = [last.p[0] + far * Math.cos(last.yaw + turn), last.p[1] + far * Math.sin(last.yaw + turn), Math.max(3, last.p[2] + up)];
+    T[T.length - 1] = time * far / lim.v + 0.5;
+    const raw = new Trajectory(pts.slice(), T), x = raw.slowdown(lim), c = new Trajectory(raw.pts, T.map(t => t * x));
+    x0 = x0 || x;
+    let room = 3; // metres clear of other gates, or height above 1 m below ground level
+    for (let q = 0; q <= 40; q++) { const p = c.seg(c.n - 1, q / 40, 0); room = Math.min(room, p[2] + 1); for (const y of g) if (y !== last) room = Math.min(room, norm(sub(p, y.p))); }
+    room -= 20 * Math.max(0, x / x0 - 1.005); // a tidy stop must not slow the race down
+    if (room > best) { best = room; tr = c; }
+    if (room > 2.4) break search;
+  }
   if (key) { if (cache.size > 40) cache.clear(); cache.set(key, tr); }
   return tr;
 };
