@@ -51,6 +51,7 @@ const unit = () => {
   };
   probe('camera', () => e.camera([5, 1, 0], [6, 4, 3.5], 0)); probe('magnetometer', () => e.mag([0, 0, 0], 0));
 
+  probe('radio beacon', () => e.radio(30, 1, 0));
   const r1 = new G.Race({ seed: 3 }).run(), r2 = new G.Race({ seed: 3 }).run(), r3 = new G.Race({ seed: 4 }).run();
   check('same seed gives the same race', JSON.stringify(r1) === JSON.stringify(r2)); check('different seed gives a different race', r1.est !== r3.est);
   const p = new G.Race({ ...still, nav: 'truth' }).run(); check('perfect sensors, no wind: clean', p.outcome === 'clean' && p.trk < 0.15, `tracking ${p.trk.toFixed(3)} m`);
@@ -73,7 +74,7 @@ const regress = () => {
   }
 };
 
-// Monte Carlo on seeds 101 and up; gains were tuned on seeds 1 to 60.
+// Monte Carlo on seeds 101 and up; gains were tuned on seeds 1 to 60 and 201 to 210.
 const N = 40;
 const mc = (label, cfg, judge) => {
   const R = []; for (let s = 101; s < 101 + N; s++) R.push(new G.Race({ ...cfg, seed: s }).run());
@@ -87,6 +88,9 @@ const suites = {
   noisy: () => { for (const c of all) mc(`noise 5x, ${c}`, { course: c, noise: 5 }, o => o.clean >= 0.95 && o.nees < 4.5); },
   fastRandom: () => mc('pace 2.2x, random', { course: 'random', pace: 2.2 }, o => o.clean >= 0.95 && o.nees < 4.5),
   fast: () => { for (const c of all.slice(0, 3)) mc(`pace 2.2x, ${c}`, { course: c, pace: 2.2 }, o => o.clean >= 0.95 && o.nees < 4.5); },
+  noCamera: () => { for (const c of all) mc(`no camera, noise 3x, ${c}`, { course: c, camera: false, noise: 3 }, o => o.clean >= 0.95 && o.nees < 4.5); },
+  noCameraMax1: () => { for (const c of ['paddock', 'slalom']) mc(`no camera, all at max, ${c}`, { course: c, camera: false, ...max }, o => o.clean >= 0.8); },
+  noCameraMax2: () => { for (const c of ['tower', 'random']) mc(`no camera, all at max, ${c}`, { course: c, camera: false, ...max }, o => o.clean >= 0.8); },
   windy: () => { for (const c of all) mc(`wind 16, gusts 14, ${c}`, { course: c, wind: 16, gust: 14 }, o => o.clean >= 0.95 && o.nees < 4.5); },
   max1: () => { for (const c of ['paddock', 'slalom']) mc(`everything at max, ${c}`, { course: c, ...max }, o => o.clean >= 0.85); },
   max2: () => { for (const c of ['tower', 'random']) mc(`everything at max, ${c}`, { course: c, ...max }, o => o.clean >= 0.85); },
@@ -99,9 +103,9 @@ const suites = {
   },
   ablation: () => {
     mc('no GPS', { gps: false }, o => o.clean >= 0.9);
-    mc('no camera', { camera: false }, o => o.est > 0.1);
+    mc('no camera or beacons', { camera: false, radio: false }, o => o.est > 0.1);
     mc('raw GPS, no filter', { nav: 'raw' }, o => o.clean < 0.3); // these two are expected to lose the race
-    mc('IMU only', { gps: false, camera: false, baro: false, mag: false }, o => o.clean < 0.3);
+    mc('IMU only', { gps: false, camera: false, baro: false, mag: false, radio: false }, o => o.clean < 0.3);
   },
 };
 if (!suites[args[0]]) { say('usage: tests.js ' + Object.keys(suites).join('|')); bad++; } else suites[args[0]]();

@@ -78,13 +78,17 @@ G.sensorSpec = {
   gpsH: 0.35, gpsV: 0.6, gpsVel: 0.15, gpsDrift: 0.7, gpsTau: 40, // white noise plus slowly wandering offset
   baro: 0.15, baroBias: 0.5, mag: 0.03,
   camLat: 0.012, camRange: 0.04, camFar: 28, camNear: 0.8, camHalfFov: 0.96, camTilt: 0.4, camMiss: 0.1, camOutlier: 0.015,
+  radio: 0.12, radioBias: 0.1, radioMiss: 0.15, radioEcho: 0.03, // distance to a beacon (m); echoes always read long
 };
+// Four ultra-wideband radio beacons on posts around the field, at surveyed positions.
+G.beacons = [[-38, -31, 4], [38, -31, 1.5], [38, 31, 4], [-38, 31, 1.5]];
 G.magField = unit([0.0, 0.5, -0.85]);
 
 class Sensors {
   constructor(cfg, rng) {
     const S = G.sensorSpec, k = this.k = cfg.noise; this.r = rng; this.c = cfg;
     this.ba = rng.v(S.accBias * k); this.bg = rng.v(S.gyroBias * k); this.bb = rng.n() * S.baroBias * k;
+    this.rr = new G.m.Rng(cfg.seed * 7 + 4); this.rb = G.beacons.map(() => this.rr.n() * S.radioBias * k); // own random stream
     this.gb = [rng.n() * S.gpsDrift * k, rng.n() * S.gpsDrift * k, rng.n() * S.gpsDrift * k];
   }
   imu(q, dt) {
@@ -99,6 +103,12 @@ class Sensors {
   }
   baro(q) { return q.p[2] + this.bb + this.r.n() * G.sensorSpec.baro * this.k; }
   mag(q) { return add(rtmul(rotm(q.q), G.magField), this.r.v(G.sensorSpec.mag * this.k)); }
+  radio(q, i) { // distance to beacon i, or null when the reading drops out
+    const S = G.sensorSpec, k = this.k, r = this.rr;
+    if (r.u() < S.radioMiss) return null;
+    const echo = r.u() < S.radioEcho ? 0.5 + 3 * r.u() : 0;
+    return norm(sub(q.p, G.beacons[i])) + this.rb[i] + r.n() * S.radio * k + echo;
+  }
   camera(q, gate) { // gate centre in body axes, or null when it cannot be seen
     const S = G.sensorSpec, k = this.k, r = this.r, d = sub(gate.p, q.p), L = norm(d);
     if (L > S.camFar || L < S.camNear || Math.abs(dot(d, gate.n)) < 0.25 * L) return null;

@@ -9,11 +9,11 @@ const presets = {
   'Race day': {}, 'Storm': { wind: 14, gust: 12 }, 'Noisy, no camera': { camera: false, noise: 3 },
   'Raw GPS': { nav: 'raw' }, 'Flat out': { pace: 2.2, wind: 8 },
 };
-const live = new Set(['wind', 'gust', 'nav', 'gps', 'camera', 'baro', 'mag']);
+const live = new Set(['wind', 'gust', 'nav', 'gps', 'camera', 'baro', 'mag', 'radio']);
 const units = { pace: x => x.toFixed(1) + '×', wind: x => x + ' m/s', gust: x => x + ' m/s', noise: x => x + '×' };
 $('course').innerHTML = Object.entries(G.courseNames).map(([k, v]) => `<option value="${k}">${v}</option>`).join('');
 $('presets').innerHTML = Object.keys(presets).map(k => `<button type="button" data-p="${k}">${k}</button>`).join('');
-const keys = ['course', 'laps', 'pace', 'wind', 'gust', 'noise', 'nav', 'gps', 'camera', 'baro', 'mag', 'seed'];
+const keys = ['course', 'laps', 'pace', 'wind', 'gust', 'noise', 'nav', 'gps', 'camera', 'baro', 'mag', 'radio', 'seed'];
 const show = () => {
   for (const k of keys) { const e = $(k); if (e.type === 'checkbox') e.checked = cfg[k]; else e.value = cfg[k]; if (units[k]) $('o-' + k).textContent = units[k](cfg[k]); }
   for (const b of $('presets').children) { const want = { ...G.defaults, ...presets[b.dataset.p] }; b.setAttribute('aria-pressed', keys.every(k => k === 'seed' || k === 'course' || k === 'laps' || want[k] === cfg[k])); }
@@ -90,6 +90,12 @@ const makeScene = () => {
   const cloth = new THREE.Group(); for (let i = 0; i < 5; i++) { const c = new THREE.Mesh(new THREE.CylinderGeometry(0.3 - 0.045 * (i + 1), 0.3 - 0.045 * i, 0.42, 14, 1, true), mat(i % 2 ? 0xffffff : 0xff5a1f, { side: THREE.DoubleSide })); c.rotation.z = -Math.PI / 2; c.position.x = 0.21 + 0.42 * i; c.castShadow = true; cloth.add(c); }
   cloth.position.z = 3.9; sock.add(pole, cloth);
   const padG = new THREE.Group(); padG.add(pad, ring); sc.add(padG, sock);
+  // radio beacons: posts with a head that lights up while the filter is using them
+  const heads = mat(0x2f86f0, { emissive: 0x2f86f0 });
+  for (const [x, y, z] of G.beacons) {
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.09, z, 8), mat(0xdfe6e1)), head = new THREE.Mesh(new THREE.SphereGeometry(0.32, 16, 12), heads);
+    post.rotation.x = Math.PI / 2; post.position.set(x, y, z / 2); post.castShadow = true; head.position.set(x, y, z); sc.add(post, head);
+  }
   let gates = [], course = null, camPos = null, yaw = 0, pitch = 0, trailN = 0;
   const number = n => { const c = document.createElement('canvas'); c.width = c.height = 128; const x = c.getContext('2d'); x.fillStyle = '#fff'; x.beginPath(); x.arc(64, 64, 60, 0, 7); x.fill(); x.fillStyle = '#14231b'; x.font = '800 74px Overpass,sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(n, 64, 70); const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c) })); s.scale.setScalar(0.95); return s; };
   const paint = () => {
@@ -118,6 +124,7 @@ const makeScene = () => {
     const w = $('stage').clientWidth, h = $('stage').clientHeight; if (r.domElement.dataset.s !== w + 'x' + h) { r.setSize(w, h, false); r.domElement.dataset.s = w + 'x' + h; cam.aspect = w / h; cam.updateProjectionMatrix(); }
     const q = race.quad, e = race.ekf, p = q.p, set = (o, p, q) => { o.position.set(...p); o.quaternion.set(q[1], q[2], q[3], q[0]); };
     set(drone, p, q.q); set(ghost, e.p, e.q);
+    heads.color.set(race.cfg.radio ? 0x2f86f0 : 0x5b6a63); heads.emissive.set(race.cfg.radio ? 0x1a4f96 : 0x000000);
     const view = $('view').value; drone.visible = view !== 'fpv'; ghost.visible = view !== 'fpv' && norm(sub(e.p, p)) > 0.1;
     gates.forEach((g, i) => { const bad = race.hitGate === i || race.results.some(x => !x.ok && x.gate % gates.length === i); g.m.color.set(bad ? 0xb3122a : race.next < race.total && race.next % gates.length === i ? 0xffc21a : 0xff5a1f); });
     fixes.forEach((x, i) => { obj.position.set(...x); obj.updateMatrix(); fix.setMatrixAt(i, obj.matrix); }); fix.count = fixes.length; fix.instanceMatrix.needsUpdate = true;
