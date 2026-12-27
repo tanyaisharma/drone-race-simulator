@@ -25,7 +25,7 @@ Run the tests (Node if installed, otherwise the JavaScript engine built into mac
 | `sim/race.js` | Clock, sensor scheduling, gate referee, logging |
 | `viewer.js`, `index.html` | 3D view, controls, charts, 40-race batch |
 
-**Estimation.** While the drone waits on its pad, the known position and zero speed hold the estimate still. The filter tracks position, velocity, attitude, accelerometer and gyro bias, barometer bias and slow GPS drift. The gate camera measures the vector to a gate at a known position, which corrects position and attitude and exposes the GPS drift.
+**Estimation.** While the drone waits on its pad, the known position and zero speed hold the estimate still. The filter tracks position, velocity, attitude, accelerometer and gyro bias, barometer bias and slow GPS drift. The gate camera measures the vector to a gate at a known position, which corrects position and attitude and exposes the GPS drift. Four radio beacons (ultra-wideband style) at surveyed positions give distances with noise, dropouts and false echoes. Each beacon's fixed offset is measured on the pad before launch.
 
 **Guidance.** Segments are 7th-order polynomials, continuous through the 6th derivative. A coordinate search shortens the segment times; a uniform slow-down then enforces thrust, speed and body-rate limits, including the thrust needed to beat drag, with some kept in reserve for corrections. If the drone falls behind, the plan waits for it.
 
@@ -33,21 +33,22 @@ Run the tests (Node if installed, otherwise the JavaScript engine built into mac
 
 ## Results
 
-Clean races out of 100: 25 on each course, 2 laps, seeds 501 to 525, none of which were used for tuning.
+Clean races out of 100: 25 on each course, 2 laps, seeds 701 to 725, none of which were used for tuning.
 
 | Case | Clean races | Filter position error (RMS) |
 | --- | --- | --- |
-| Default settings | 100 | 5 cm |
-| 5x sensor noise | 100 | 24 cm |
-| 2.2x pace | 100 | 5 cm |
-| Noise, pace, wind and gusts all at maximum | 95 | 24 cm |
-| Gate camera off with 3x noise | 48 | 49 cm |
+| Default settings | 100 | 4 cm |
+| Noise, pace, wind and gusts all at maximum | 96 | 19 cm |
+| Gate camera off, 3x noise | 100 | 17 cm |
+| Gate camera off, 5x noise | 96 | 28 cm |
+| Gate camera off, everything at maximum | 88 | 27 cm |
+| Gate camera and radio beacons off, 3x noise | 53 | 50 cm |
 
-Without the camera nothing corrects slow GPS drift, so with poor sensors the error approaches the size of the gate opening. Steering on raw GPS or on the motion sensor alone fails every race in the test suite.
+The gate camera and the beacons back each other up. With both off, nothing corrects slow GPS drift, so with poor sensors the error approaches the size of the gate opening. Steering on raw GPS, or on the motion sensor alone, loses nearly every race.
 
 ## Simplifications
 
-- Gate positions and which gate the camera sees are known; there is no image processing.
+- Gate and beacon positions are known, and so is which gate the camera sees; there is no image processing.
 - Sensors have no delay, and the filter is told the correct noise levels.
 - Drag is the same in every direction. There is no ground effect, propeller wash or battery sag.
 - The drone is drawn at twice its real size. Gate contact uses the real 15 cm radius.

@@ -3,7 +3,7 @@
 const G = globalThis.GNC, { sub, dot, norm, clamp, Rng } = G.m;
 const DT = 0.002, HOLD = 2; // 500 Hz physics, 2 s on the pad before launch
 G.DT = DT;
-G.defaults = { course: 'paddock', laps: 2, pace: 1, wind: 5, windDir: 0.7, gust: 4, noise: 1, seed: 7, gps: true, camera: true, baro: true, mag: true, nav: 'ekf' };
+G.defaults = { course: 'paddock', laps: 2, pace: 1, wind: 5, windDir: 0.7, gust: 4, noise: 1, seed: 7, gps: true, camera: true, baro: true, mag: true, radio: true, nav: 'ekf' };
 
 class Race {
   constructor(cfg = {}) {
@@ -39,6 +39,10 @@ class Race {
       if (!flying && k % 20 === 4) e.onPad(this.course.start);
       if (c.baro && k % 20 === 0) e.baro(this.sensors.baro(q), this.t);
       if (c.mag && k % 20 === 10) e.mag(this.sensors.mag(q), this.t);
+      if ((c.radio || !flying) && k % 6 === 0) { // each of the four beacons about 21 times a second
+        const i = k / 6 % 4, z = this.sensors.radio(q, i);
+        if (z !== null) flying ? e.radio(z, i, this.t) : e.calibrate(z, i, this.course.start);
+      }
       if (k % 50 === 0) {
         const z = this.sensors.gps(q, 50 * DT);
         if (c.gps) { this.lastGps = z; e.gps(z, this.t); const d = norm(sub(z.p, q.p)); this.sum.gps += d * d; this.sum.ng++; }

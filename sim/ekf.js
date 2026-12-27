@@ -9,12 +9,12 @@ class EKF {
   constructor(p, yaw, noise) {
     const S = G.sensorSpec, k = this.k = Math.max(noise, 0.1);
     this.p = p.slice(); this.v = [0, 0, 0]; this.q = qyaw(yaw);
-    this.ba = [0, 0, 0]; this.bg = [0, 0, 0]; this.bb = 0; this.gb = [0, 0, 0];
+    this.ba = [0, 0, 0]; this.bg = [0, 0, 0]; this.bb = 0; this.gb = [0, 0, 0]; this.cal = G.beacons.map(() => []);
     this.w = [0, 0, 0]; this.sf = [0, 0, G.g];
     this.P = new Float64Array(N * N); this.T = new Float64Array(N * N);
     const sd = [.05, .05, .05, .02, .02, .02, .03, .03, .05, ...Array(3).fill(S.accBias * k), ...Array(3).fill(S.gyroBias * k), S.baroBias * k, ...Array(3).fill(S.gpsDrift * k)];
     sd.forEach((s, i) => this.P[i * N + i] = s * s);
-    this.stats = {}; for (const n of ['gps', 'baro', 'mag', 'camera', 'pad']) this.stats[n] = { used: 0, rejected: 0, nis: 0, dim: 0, last: -9, run: 0 };
+    this.stats = {}; for (const n of ['gps', 'baro', 'mag', 'camera', 'pad', 'radio']) this.stats[n] = { used: 0, rejected: 0, nis: 0, dim: 0, last: -9, run: 0 };
   }
   predict(imu, dt) {
     const S = G.sensorSpec, k = this.k, P = this.P, T = this.T;
@@ -86,6 +86,12 @@ class EKF {
   mag(z, t) {
     const h = rtmul(rotm(this.q), G.magField), r = (G.sensorSpec.mag * this.k) ** 2;
     return this.update('mag', skewRows(h, 6), sub(z, h), [[r, 0, 0], [0, r, 0], [0, 0, r]], t);
+  }
+  calibrate(z, i, pad) { this.cal[i].push(z - norm(sub(pad, G.beacons[i]))); } // on the pad the true distance is known
+  radio(z, i, t) {
+    const S = G.sensorSpec, d = sub(this.p, G.beacons[i]), L = norm(d), c = this.cal[i];
+    if (c.length && !c.offset) { const s = c.slice().sort((a, b) => a - b); c.offset = s[s.length >> 1]; } // median shrugs off echoes
+    return this.update('radio', [[[0, d[0] / L], [1, d[1] / L], [2, d[2] / L]]], [z - (c.offset || 0) - L], [[(S.radio * this.k) ** 2 * 1.2]], t);
   }
   camera(z, gatePos, t) { // z = R' (gate - p), so it corrects both position and attitude
     const S = G.sensorSpec, k = this.k, R = rotm(this.q), h = rtmul(R, sub(gatePos, this.p)), L = norm(h), u = mul(h, 1 / L);
