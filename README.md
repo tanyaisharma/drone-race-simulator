@@ -29,6 +29,8 @@ Run the tests (Node if installed, otherwise the JavaScript engine built into mac
 
 **Guidance.** Segments are 7th-order polynomials, continuous through the 6th derivative. A coordinate search shortens the segment times; a uniform slow-down then enforces thrust, speed and body-rate limits, including the thrust needed to beat drag, with some kept in reserve for corrections. If the drone falls behind, the plan waits for it.
 
+**Another path.** If a race fails, the drone flies it again with the same seed and conditions on a wide line, then on a tight one, and stops at the first clean race. Both go through every gate centre and bend away from the racing line in between: 1.5 m to the outside of each turn, or 1 m to the inside, less where that would brush a gate or the ground. Switch this off with the checkbox under the seed.
+
 **Control.** Position error sets a desired acceleration, which sets thrust and attitude. Planned jerk feeds the body rates forward. The accelerometer minus expected motor thrust gives drag, and drag gives the wind to lean against.
 
 ## Results
@@ -43,6 +45,15 @@ Clean races out of 100: 25 on each course, 2 laps, seeds 701 to 725, none of whi
 | Gate camera off, 5x noise | 96 | 28 cm |
 | Gate camera off, everything at maximum | 88 | 27 cm |
 | Gate camera and radio beacons off, 3x noise | 53 | 50 cm |
+
+Flying failed races again on the other paths, on the same 100 races:
+
+| Case | Clean first time | Clean after trying other paths |
+| --- | --- | --- |
+| Gate camera off, everything at maximum | 88 | 98 |
+| Gate camera and radio beacons off, 3x noise | 53 | 65 |
+
+A new path helps most when wind and pace cause the failure. It helps less when the drone doesn't know where it is, and it saved none of 100 races flown on raw GPS.
 
 The gate camera and the beacons back each other up. With both off, nothing corrects slow GPS drift, so with poor sensors the error approaches the size of the gate opening. Steering on raw GPS, or on the motion sensor alone, loses nearly every race.
 

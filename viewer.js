@@ -28,11 +28,12 @@ $('presets').addEventListener('click', e => { const p = e.target.dataset.p; if (
 $('panel').addEventListener('submit', e => e.preventDefault());
 $('dice').onclick = () => { cfg.seed = 1 + Math.floor(Math.random() * 9999); restart(); };
 $('again').onclick = () => restart();
-$('play').onclick = () => { if (race.done) restart(); else setPlay(!playing); };
-const setPlay = p => { playing = p; $('play').textContent = race.done ? 'Fly again' : p ? 'Pause' : 'Play'; };
+$('retry').onchange = () => { if (!$('retry').checked && next) { next = null; tried.pop(); say(); setPlay(false); } };
+$('play').onclick = () => { if (next) { fly(next.path); setPlay(true); } else if (race.done) restart(); else setPlay(!playing); };
+const setPlay = p => { playing = p; $('play').textContent = next ? 'Try it now' : race.done ? 'Fly again' : p ? 'Pause' : 'Play'; };
 
 // ---------- scene ----------
-let gl = null, playing = !calm, race;
+let gl = null, playing = !calm, race, tried = [], next = null; // tried: failed attempts so far; next: the path to try and when
 const V3 = (x, y, z) => new THREE.Vector3(x, y, z);
 const makeScene = () => {
   const r = new THREE.WebGLRenderer({ canvas: $('gl'), antialias: true });
@@ -184,17 +185,21 @@ const charts = () => {
 
 // ---------- race loop ----------
 let acc = 0, fixes = [], path = [], lastFix = null, tick = 0, lastDraw = 0;
-const restart = () => {
-  race = new G.Race(cfg); acc = 0; fixes = []; path = []; lastFix = null; $('msg').hidden = !!gl; playing = playing || !calm; gl?.load(race); setPlay(playing); show(); hud(); charts();
+const restart = () => { tried = []; fly('racing'); };
+const fly = way => {
+  next = null; race = new G.Race({ ...cfg, path: way }); acc = 0; fixes = []; path = []; lastFix = null; $('msg').hidden = !!gl; playing = playing || !calm; gl?.load(race); setPlay(playing); show(); hud(); charts();
 };
 const say = () => {
   const r = race, m = $('msg'); m.hidden = false;
   const best = r.lapTimes.length ? `, best lap ${Math.min(...r.lapTimes).toFixed(2)} s` : '';
-  m.textContent = { clean: `Clean race: ${r.time?.toFixed(2)} s${best}.`, missed: `Finished in ${r.time?.toFixed(2)} s with ${r.results.filter(x => !x.ok).length} gates missed.`, crash: `Crashed: ${r.why} after ${Math.max(0, r.t - G.HOLD).toFixed(1)} s.`, timeout: 'Ran out of time.' }[r.outcome];
+  const how = { clean: `Clean race: ${r.time?.toFixed(2)} s${best}.`, missed: `Finished in ${r.time?.toFixed(2)} s with ${r.results.filter(x => !x.ok).length} gates missed.`, crash: `Crashed: ${r.why} after ${Math.max(0, r.t - G.HOLD).toFixed(1)} s.`, timeout: 'Ran out of time.' }[r.outcome];
+  const name = p => G.paths[p].name, before = tried.map(x => `${name(x.path)}: ${x.how}`);
+  m.replaceChildren(...[...before, before.length || next ? `${name(r.cfg.path)}: ${how}` : how, ...(next ? [`Trying the ${name(next.path).toLowerCase()} next.`] : before.length === Object.keys(G.paths).length - 1 && r.outcome !== 'clean' ? ['No flight path worked in these conditions.'] : [])].map(s => { const p = document.createElement('p'); p.textContent = s; return p; }));
+  return how;
 };
 const hud = () => {
   const r = race, t = r.time ?? Math.max(0, r.t - G.HOLD), w = r.windModel.now, e = norm(sub(r.ekf.p, r.quad.p));
-  $('h-t').textContent = r.t < G.HOLD ? 'Ready' : t.toFixed(1) + ' s'; $('h-g').textContent = `${r.results.filter(x => x.ok).length} / ${r.total}`;
+  $('h-p').textContent = G.paths[r.cfg.path].name; $('h-t').textContent = r.t < G.HOLD ? 'Ready' : t.toFixed(1) + ' s'; $('h-g').textContent = `${r.results.filter(x => x.ok).length} / ${r.total}`;
   $('h-s').textContent = norm(r.quad.v).toFixed(1) + ' m/s'; $('h-e').textContent = e >= 10 ? e.toFixed(0) + ' m' : (e * 100).toFixed(0) + ' cm'; $('h-w').textContent = Math.hypot(w[0], w[1]).toFixed(1) + ' m/s';
 };
 const frame = now => {
@@ -206,22 +211,26 @@ const frame = now => {
       if (race.k % 10 === 0) path.push(race.quad.p.slice());
       if (race.lastGps && race.lastGps !== lastFix) { lastFix = race.lastGps; if (race.t > G.HOLD) fixes.push(lastFix.p); if (fixes.length > 25) fixes.shift(); }
     }
-    if (race.done) { say(); setPlay(false); charts(); }
+    if (race.done) {
+      const path = $('retry').checked && G.nextPath(race); next = path ? { path, at: now + 3000 } : null; // time to read what went wrong
+      const how = say(); if (next) tried.push({ path: race.cfg.path, how }); setPlay(false); charts();
+    }
     if (++tick % 6 === 0) { hud(); charts(); }
   }
-  gl?.draw(race, adv, fixes, path); requestAnimationFrame(frame);
+  gl?.draw(race, adv, fixes, path); if (next && now >= next.at) fly(next.path), setPlay(true); requestAnimationFrame(frame);
 };
 
 // ---------- 40-race batch ----------
 let job = 0;
 $('run').onclick = () => {
-  const id = ++job, c = { ...cfg }, out = []; $('cells').innerHTML = ''; $('run').textContent = 'Start over';
+  const id = ++job, c = { ...cfg }, again = $('retry').checked, out = []; $('cells').innerHTML = ''; $('run').textContent = 'Start over';
   const go = () => {
-    if (id !== job) return; const seed = out.length + 1, r = new G.Race({ ...c, seed }).run(); out.push(r);
-    const b = document.createElement('button'), ok = r.outcome === 'clean'; b.className = ok ? 'ok' : 'no'; b.textContent = (ok ? '✓ ' : '✕ ') + seed; b.title = b.ariaLabel = `Seed ${seed}: ` + (ok ? `clean, ${r.time.toFixed(2)} s` : r.why);
+    if (id !== job) return; const seed = out.length + 1, all = again ? G.attempts({ ...c, seed }) : [{ path: 'racing', ...new G.Race({ ...c, seed }).run() }], r = all[all.length - 1]; r.tries = all.length; out.push(r);
+    const b = document.createElement('button'), ok = r.outcome === 'clean'; b.className = !ok ? 'no' : r.tries > 1 ? 'again' : 'ok'; b.textContent = (!ok ? '✕ ' : r.tries > 1 ? '↻ ' : '✓ ') + seed; b.title = b.ariaLabel = `Seed ${seed}: ` + all.map(x => `${all.length > 1 ? G.paths[x.path].name + ' ' : ''}${x.outcome === 'clean' ? `clean, ${x.time.toFixed(2)} s` : x.why}`).join('; ');
     b.onclick = () => { Object.assign(cfg, c, { seed }); restart(); setPlay(true); $('app').scrollIntoView({ behavior: calm ? 'auto' : 'smooth' }); }; $('cells').append(b);
     const good = out.filter(x => x.outcome === 'clean'), t = good.map(x => x.time).sort((a, b) => a - b);
-    $('sum').textContent = `${good.length} of ${out.length} clean` + (t.length ? `, median ${t[t.length >> 1].toFixed(2)} s` : '') + `. Average filter error ${(100 * out.reduce((a, x) => a + x.est, 0) / out.length).toFixed(0)} cm.`;
+    const saved = good.filter(x => x.tries > 1).length;
+    $('sum').textContent = `${good.length} of ${out.length} clean` + (saved ? `, ${saved} of them (↻) on another flight path` : '') + (t.length ? `, median ${t[t.length >> 1].toFixed(2)} s` : '') + `. Average filter error ${(100 * out.reduce((a, x) => a + x.est, 0) / out.length).toFixed(0)} cm.`;
     if (out.length < 40) setTimeout(go, 0); else $('run').textContent = 'Run 40 races again';
   };
   go();
@@ -229,11 +238,12 @@ $('run').onclick = () => {
 
 const boot = d => {
   if (d?.cfg) Object.assign(cfg, d.cfg); if (d?.view) $('view').value = d.view; if (d?.rate) $('rate').value = d.rate;
+  if (d?.retry === false) $('retry').checked = false;
   restart(); requestAnimationFrame(frame);
 };
 new MutationObserver(() => { gl?.paint(); charts(); }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { gl?.paint(); charts(); });
 const chartSize = new ResizeObserver(() => race && charts()); chartSize.observe($('charts'));
-window.claude?.hot?.snapshot(() => ({ cfg, view: $('view').value, rate: $('rate').value }));
+window.claude?.hot?.snapshot(() => ({ cfg, view: $('view').value, rate: $('rate').value, retry: $('retry').checked }));
 if (window.claude?.hot?.ready) window.claude.hot.ready(boot); else boot(window.claude?.hot?.data);
 }

@@ -57,6 +57,22 @@ const unit = () => {
   const p = new G.Race({ ...still, nav: 'truth' }).run(); check('perfect sensors, no wind: clean', p.outcome === 'clean' && p.trk < 0.15, `tracking ${p.trk.toFixed(3)} m`);
 };
 
+// Other flight paths, and flying a failed race again on them.
+const paths = () => {
+  for (const id of ['paddock', 'slalom', 'tower']) for (const path of ['wide', 'tight']) {
+    const c = G.course(id), base = G.plan(c, 2, 1), tr = G.plan(c, 2, 1, null, path), N = c.gates.length; let miss = 0, apart = 0;
+    for (let i = 0; i < 2 * N; i++) { miss = Math.max(miss, norm(sub(tr.at(tr.gateT[i]).p, c.gates[i % N].p))); if (i) apart = Math.max(apart, norm(sub(tr.at((tr.gateT[i - 1] + tr.gateT[i]) / 2).p, base.at((base.gateT[i - 1] + base.gateT[i]) / 2).p))); }
+    check(`${id}: ${path} line hits every gate centre on a different path`, miss < 1e-6 && apart > 0.4, `up to ${apart.toFixed(1)} m from the racing line`);
+    for (const pace of [1, 2.2]) { const r = new G.Race({ ...still, course: id, path, pace, nav: 'truth' }).run(); check(`${id}: ${path} line is flyable at pace ${pace}`, r.outcome === 'clean', r.why); }
+  }
+  const ids = Object.keys(G.paths), raw = { nav: 'raw', seed: 101 }, a = G.attempts({ seed: 3 }), b = G.attempts(raw);
+  check('a clean race is flown once, on the racing line', a.length === 1 && a[0].path === 'racing' && a[0].outcome === 'clean');
+  check('a race that keeps failing tries every path once', b.map(x => x.path).join() === ids.join() && b.every(x => x.outcome !== 'clean'), b.map(x => `${x.path}: ${x.why}`).join(', '));
+  check('the first attempt is the ordinary race', JSON.stringify(b[0]) === JSON.stringify({ path: 'racing', ...new G.Race(raw).run() }));
+  const c = G.attempts({ ...max, camera: false, seed: 704 }), last = c[c.length - 1]; check('another path can rescue a failed race', c.length > 1 && last.outcome === 'clean', c.map(x => `${x.path}: ${x.outcome}`).join(', '));
+  check('only a failed flight is retried', G.nextPath({ outcome: 'clean', cfg: { path: 'racing' } }) === null && G.nextPath({ outcome: 'crash', cfg: { path: ids[ids.length - 1] } }) === null);
+};
+
 // Regressions for crashes seen with the sliders turned up.
 const regress = () => {
   let worst = 0; for (let s = 101; s < 121; s++) { const r = new G.Race({ seed: s, noise: 5 }); while (r.t < G.HOLD) r.step(); worst = Math.max(worst, norm(sub(r.ekf.p, r.quad.p))); }
@@ -85,6 +101,7 @@ const mc = (label, cfg, judge) => {
 const max = { noise: 5, pace: 2.2, wind: 16, gust: 14 }, all = ['paddock', 'slalom', 'tower', 'random'];
 const suites = {
   unit: () => { unit(); regress(); },
+  paths,
   noisy: () => { for (const c of all) mc(`noise 5x, ${c}`, { course: c, noise: 5 }, o => o.clean >= 0.95 && o.nees < 4.5); },
   fastRandom: () => mc('pace 2.2x, random', { course: 'random', pace: 2.2 }, o => o.clean >= 0.95 && o.nees < 4.5),
   fast: () => { for (const c of all.slice(0, 3)) mc(`pace 2.2x, ${c}`, { course: c, pace: 2.2 }, o => o.clean >= 0.95 && o.nees < 4.5); },
