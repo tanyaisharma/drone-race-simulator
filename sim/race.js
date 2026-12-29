@@ -3,13 +3,13 @@
 const G = globalThis.GNC, { sub, dot, norm, clamp, Rng } = G.m;
 const DT = 0.002, HOLD = 2; // 500 Hz physics, 2 s on the pad before launch
 G.DT = DT;
-G.defaults = { course: 'paddock', laps: 2, pace: 1, wind: 5, windDir: 0.7, gust: 4, noise: 1, seed: 7, gps: true, camera: true, baro: true, mag: true, radio: true, nav: 'ekf' };
+G.defaults = { course: 'paddock', laps: 2, pace: 1, wind: 5, windDir: 0.7, gust: 4, noise: 1, seed: 7, gps: true, camera: true, baro: true, mag: true, radio: true, nav: 'ekf', path: 'racing' };
 
 class Race {
   constructor(cfg = {}) {
     const c = this.cfg = { ...G.defaults, ...cfg };
     this.course = G.course(c.course, c.seed);
-    this.traj = G.plan(this.course, c.laps, c.pace, [c.course, c.course === 'random' ? c.seed : 0, c.laps, c.pace].join());
+    this.traj = G.plan(this.course, c.laps, c.pace, [c.course, c.course === 'random' ? c.seed : 0, c.laps, c.pace].join(), c.path);
     this.quad = new G.Quad(this.course.start, this.course.yaw, new Rng(c.seed * 7 + 1));
     this.windModel = new G.Wind(c, new Rng(c.seed * 7 + 2));
     this.sensors = new G.Sensors(c, new Rng(c.seed * 7 + 3));
@@ -82,7 +82,7 @@ class Race {
       if (off <= S.inner - rad && db > da && this.next < this.total && i === this.next % gs.length) this.score(true, norm(x));
     }
     // The plan is well past the gate and we never went through it: a miss.
-    if (this.next < this.total && this.s > this.traj.t0[this.next + 1] + 0.8) this.score(false, null);
+    if (this.next < this.total && this.s > this.traj.gateT[this.next] + 0.8) this.score(false, null);
     if (this.finish !== null && this.t > this.finish + 1.2) return end(this.results.every(r => r.ok) ? 'clean' : 'missed', `${this.results.filter(r => !r.ok).length} missed`);
     if (this.t > HOLD + 3 * this.traj.total + 10) end('timeout', 'ran out of time');
   }
@@ -104,5 +104,15 @@ class Race {
       est: r(s.est), trk: r(s.trk), wind: r(s.wind), nees: s.nees / Math.max(1, s.n), gps: s.ng ? Math.sqrt(s.gps / s.ng) : null, vmax: s.vmax, maxOff: Math.max(0, ...this.results.map(x => x.off || 0)) };
   }
 }
+// After a failed race, the next flight path to try under the same conditions, or null if there is none left.
+G.nextPath = race => {
+  const ids = Object.keys(G.paths); return ['crash', 'missed', 'timeout'].includes(race.outcome) && ids[ids.indexOf(race.cfg.path) + 1] || null;
+};
+// Flies a race, and flies it again on each other path until one is clean. Returns every attempt, in order.
+G.attempts = cfg => {
+  const out = []; let path = 'racing';
+  while (path) { const race = new Race({ ...cfg, path }); out.push({ path, ...race.run() }); path = G.nextPath(race); }
+  return out;
+};
 G.Race = Race; G.HOLD = HOLD;
 })();
