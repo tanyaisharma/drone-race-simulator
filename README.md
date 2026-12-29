@@ -8,7 +8,7 @@ Open `index.html` in a browser, or serve the folder:
 
     python3 -m http.server 8123
 
-Then visit http://localhost:8123. The page loads three.js and a font from the web.
+Then visit http://localhost:8123. The page works offline: three.js r128 is kept in `vendor/three-r128`, under its own MIT licence. Only the font comes from the web, and a system font replaces it when there is no connection.
 
 Run the tests (Node if installed, otherwise the JavaScript engine built into macOS):
 
