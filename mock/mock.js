@@ -14,9 +14,9 @@ $('presets').innerHTML = Object.keys(presets).map(k => `<button type="button" da
 $('sliders').innerHTML = sliders.map(([k, n, a, b, s]) => `<label for="${k}">${n}<output id="o-${k}"></output><input type="range" id="${k}" min="${a}" max="${b}" step="${s}"></label>`).join('');
 $('sensors').insertAdjacentHTML('beforeend', sensors.map(([k, n]) => `<label for="${k}">${n}<input type="checkbox" id="${k}"></label>`).join(''));
 const defs = [
-  { t: 'Position error', u: 'm', dp: 2, min: 1, s: [['GPS', 'gps', '#8b979e'], ['Filter', 'est', '#7f9aff']] },
-  { t: 'Filter error and its own 3-sigma bound', u: 'cm', k: 100, dp: 0, min: 20, area: ['Bound', 'sig', '#26315f', 3], s: [['Filter', 'est', '#7f9aff']] },
-  { t: 'Wind, actual and felt', u: 'm/s', dp: 1, min: 4, s: [['Actual', 'wind', '#8b979e'], ['Drone’s estimate', 'windEst', '#7f9aff']] }];
+  { t: 'Position error', u: 'm', dp: 2, min: 1, s: [['GPS', 'gps', '#b8956a'], ['Filter', 'est', '#6aa8ff']] },
+  { t: 'Filter error and its own 3-sigma bound', u: 'cm', k: 100, dp: 0, min: 20, area: ['Bound', 'sig', '#22344f', 3], s: [['Filter', 'est', '#6aa8ff']] },
+  { t: 'Wind, actual and felt', u: 'm/s', dp: 1, min: 4, s: [['Actual', 'wind', '#b8956a'], ['Drone’s estimate', 'windEst', '#6aa8ff']] }];
 $('tele').innerHTML = defs.map((d, i) => `<div><h2>${d.t}</h2><p id="l${i}"></p><canvas id="c${i}" role="img" aria-label="${d.t} over race time"></canvas></div>`).join('');
 
 // ---------- state to screen ----------
@@ -38,7 +38,7 @@ const restart = go => {
   const g = race.course.gates; let len = 0, a = race.traj.at(race.traj.t0[1]).p, top = 0; const end = race.traj.t0[g.length] + (cfg.laps > 1 ? race.traj.T[g.length] : 0);
   for (let i = 1; i <= 400; i++) { const x = race.traj.at(race.traj.t0[1] + (end - race.traj.t0[1]) * i / 400); len += norm(sub(x.p, a)); a = x.p; top = Math.max(top, norm(x.v)); }
   $('name').textContent = race.course.name;
-  $('facts').innerHTML = [['Gates', g.length], ['Lap', len.toFixed(0) + ' m'], ['Highest gate', Math.max(...g.map(x => x.p[2])).toFixed(1) + ' m'], ['Planned top speed', top.toFixed(1) + ' m/s'], ['Planned race', finishT().toFixed(1) + ' s']].map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('');
+  $('facts').innerHTML = [['Gates', g.length], ['Lap', len.toFixed(0) + ' m'], ['Highest', Math.max(...g.map(x => x.p[2])).toFixed(1) + ' m'], ['Top speed', top.toFixed(1) + ' m/s'], ['Planned time', finishT().toFixed(1) + ' s']].map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('');
   $('line').innerHTML = '<i></i>' + Array.from({ length: race.total }, (_, i) => `<u class="${(i + 1) % g.length ? '' : 'lap'}" style="left:calc(${race.traj.t0[i + 1] / finishT() * 100}% - 1px)"></u>`).join('');
   const P = Array.from({ length: 160 }, (_, i) => race.traj.at(finishT() * i / 159).p); $('map').setAttribute('viewBox', '-33 -22 66 44');
   $('map').innerHTML = `<path vector-effect="non-scaling-stroke" d="${curve(P.map(p => [+p[0].toFixed(2), +(-p[1]).toFixed(2)]))}"/>${g.map(x => `<circle cx="${x.p[0]}" cy="${-x.p[1]}" r=".9"/>`).join('')}<circle class="me" r="1.7" vector-effect="non-scaling-stroke"/>`;
@@ -64,15 +64,15 @@ const charts = () => {
   if (ui.view !== 'telemetry') return; const L = race.log, tEnd = Math.max(8, L.length ? L[L.length - 1].t : 0), at = hover === null ? L.length - 1 : Math.min(L.length - 1, Math.max(0, Math.round(hover * tEnd * 50))), r = L[at];
   defs.forEach((d, i) => {
     const c = $('c' + i), W = c.clientWidth, H = c.clientHeight, dpr = Math.min(2, devicePixelRatio), k = d.k || 1; if (c.width !== Math.round(W * dpr) || c.height !== Math.round(H * dpr)) { c.width = Math.round(W * dpr); c.height = Math.round(H * dpr); }
-    const x = c.getContext('2d'); x.setTransform(dpr, 0, 0, dpr, 0, 0); x.clearRect(0, 0, W, H); x.font = '13px "Inter Tight",sans-serif';
+    const x = c.getContext('2d'); x.setTransform(dpr, 0, 0, dpr, 0, 0); x.clearRect(0, 0, W, H); x.font = '13px Jost,sans-serif';
     let top = d.min; for (const q of L) { for (const s of d.s) top = Math.max(top, (q[s[1]] || 0) * k); if (d.area) top = Math.max(top, q[d.area[1]] * d.area[3] * k); } top = [1, 2, 4, 5, 10].map(n => n * 10 ** Math.floor(Math.log10(top))).find(n => n >= top - 1e-9);
-    const X = t => 32 + t / tEnd * (W - 36), Y = v => H - 22 - v / top * (H - 32); x.fillStyle = '#a3abb0'; x.strokeStyle = '#2d3337'; x.textBaseline = 'middle';
+    const X = t => 32 + t / tEnd * (W - 36), Y = v => H - 22 - v / top * (H - 32); x.fillStyle = '#bda482'; x.strokeStyle = '#3d2d20'; x.textBaseline = 'middle';
     for (const f of [0, 0.5, 1]) { const y = Math.round(Y(top * f)) + 0.5; x.beginPath(); x.moveTo(32, y); x.lineTo(W, y); x.stroke(); x.fillText(String(+(top * f).toFixed(2)), 0, y); }
     x.textBaseline = 'alphabetic'; x.fillText('0 s', 32, H - 4); x.textAlign = 'right'; x.fillText(tEnd.toFixed(0) + ' s', W, H - 4); x.textAlign = 'left';
     const st = Math.max(1, Math.floor(L.length / W / 1.5));
     if (d.area && L.length > 1) { x.fillStyle = d.area[2]; x.beginPath(); x.moveTo(X(L[0].t), Y(0)); for (let j = 0; j < L.length; j += st) x.lineTo(X(L[j].t), Y(L[j][d.area[1]] * d.area[3] * k)); x.lineTo(X(L[L.length - 1].t), Y(0)); x.fill(); }
     for (const [, f, v] of d.s) { x.strokeStyle = v; x.lineWidth = 1.75; x.beginPath(); let on = false; for (let j = 0; j < L.length; j += st) { const q = L[j][f]; if (q === null) { on = false; continue; } x[on ? 'lineTo' : 'moveTo'](X(L[j].t), Y(q * k)); on = true; } x.stroke(); }
-    if (r && hover !== null) { x.strokeStyle = '#fff'; x.lineWidth = 1; x.beginPath(); x.moveTo(X(r.t), 8); x.lineTo(X(r.t), H - 22); x.stroke(); }
+    if (r && hover !== null) { x.strokeStyle = '#f3e4c9'; x.lineWidth = 1; x.beginPath(); x.moveTo(X(r.t), 8); x.lineTo(X(r.t), H - 22); x.stroke(); }
     $('l' + i).innerHTML = [...d.s, ...(d.area ? [d.area] : [])].map(s => { const v = r?.[s[1]]; return `<span><i style="--c:${s[2]}"></i>${s[0]} ${v == null ? '–' : (v * k * (s[3] || 1)).toFixed(d.dp) + ' ' + d.u}</span>`; }).join('') + (r && hover !== null ? `<span>at ${r.t.toFixed(1)} s</span>` : '');
   });
 };
@@ -84,7 +84,7 @@ const bars = () => {
   const top = Math.max(0.01, ...out.filter(x => x.r.outcome === 'clean').map(x => x.r.est)); $('bars').innerHTML = out.map(({ r, c }) => `<button class="${r.outcome === 'clean' ? '' : 'no'}" data-s="${c.seed}" aria-label="Fly seed ${c.seed}: ${r.outcome === 'clean' ? 'clean, ' + r.time.toFixed(2) + ' s' : r.why}" title="Seed ${c.seed}: ${r.outcome === 'clean' ? r.time.toFixed(2) + ' s' : r.why}"><i style="height:${r.outcome === 'clean' ? Math.max(3, r.est / top * 92) : 100}%"></i></button>`).join('');
   const ok = out.filter(x => x.r.outcome === 'clean'), t = ok.map(x => x.r.time).sort((a, b) => a - b); $('t-n').textContent = `${ok.length} of ${out.length} clean`;
   $('t-s').textContent = (t.length ? `Median race ${t[t.length >> 1].toFixed(2)} s. ` : '') + (out.length ? `Average filter error ${(100 * out.reduce((a, x) => a + x.r.est, 0) / out.length).toFixed(0)} cm.` : 'Flying the current conditions with 40 different seeds.');
-  $('t-k').textContent = `Filter error for each seed, tallest ${(top * 100).toFixed(0)} cm. ${ok.length < out.length ? 'Failed races are red. ' : ''}Pick a bar to watch that race.`;
+  $('t-k').textContent = `Filter error for each seed, tallest ${(top * 100).toFixed(0)} cm. ${ok.length < out.length ? 'Failed races are rust. ' : ''}Pick a bar to watch that race.`;
 };
 const trials = () => {
   const id = ++job, c = { ...cfg }; out = []; ranKey = tKey(); busy = true; $('t-run').textContent = 'Stop'; bars();
@@ -123,7 +123,7 @@ const frame = now => {
   }
   if (world && !(ui.view === 'trials' && busy && tick++ % 4)) {
     const wide = innerWidth > 900, brief = ui.view === 'brief' || ui.view === 'trials', view = brief ? 'brief' : ui.cam;
-    world.draw(race, adv, fixes, race.done && !wide ? [] : path, view, { r: (ui.sheet && wide ? 400 : 0) - (race.done && wide && ui.view === 'fly' ? innerWidth * 0.38 : 0), b: $('dock').offsetHeight * (ui.view === 'brief' ? 0.4 : 0.9) - document.querySelector('header').offsetHeight + (race.done && !wide && ui.view === 'fly' ? 200 : 0) }, dt);
+    world.draw(race, adv, fixes, path, view, { r: (ui.sheet && wide ? 400 : 0), b: $('dock').offsetHeight * (ui.view === 'brief' ? 0.4 : 0.9) - (race.done && ui.view === 'fly' ? innerHeight * 0.22 : 0) }, dt);
     const g = race.next < race.total ? race.gate(race.next) : null, at = g && !brief && view !== 'fpv' && !race.done && norm(sub(g.p, race.quad.p)) > 4 ? world.where([g.p[0] - 1.65 * g.l[0], g.p[1] - 1.65 * g.l[1], g.p[2] + 1.2]) : null, tag = $('tag');
     if (at && at.front && at.x > 20 && !(at.x < 280 && at.y < 270) && at.x < innerWidth - 120 - (ui.sheet ? 400 : 0) && at.y > 90 && at.y < innerHeight - $('dock').offsetHeight - 50) { tag.style.opacity = 1; tag.style.transform = `translate(${at.x.toFixed(1)}px,${at.y.toFixed(1)}px)`; tag.firstChild.textContent = `Gate ${race.next % race.course.gates.length + 1}`; tag.lastChild.textContent = norm(sub(g.p, race.quad.p)).toFixed(0) + ' m'; } else tag.style.opacity = 0;
   }
