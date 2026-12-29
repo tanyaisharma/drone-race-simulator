@@ -58,6 +58,7 @@ ol{list-style:none;margin:18px 0 0;padding:0;display:grid;gap:18px 28px;grid-tem
   <label>Wind <output id="o-wind"></output><input type="range" id="wind" min="0" max="16" step="1"></label>
   <label>Gusts up to <output id="o-gust"></output><input type="range" id="gust" min="0" max="14" step="1"></label>
   <label>Sensor noise <output id="o-noise"></output><input type="range" id="noise" min="0" max="5" step="0.5"></label>
+  <label>Sensor delay <output id="o-delay"></output><input type="range" id="delay" min="0" max="4" step="0.5"></label>
   <label>Steer using<select id="nav"><option value="ekf">Kalman filter</option><option value="raw">Raw GPS position, no filter</option><option value="truth">Perfect knowledge</option></select></label>
   <fieldset><legend>Sensors the filter can use</legend><label><input type="checkbox" id="gps">GPS</label><label><input type="checkbox" id="camera">Gate camera</label><label><input type="checkbox" id="baro">Barometer</label><label><input type="checkbox" id="mag">Compass</label><label><input type="checkbox" id="radio">Radio beacons</label></fieldset>
   <div class="two"><label>Seed<input type="number" id="seed" min="1" max="99999" step="1"></label><label>&nbsp;<button type="button" id="dice" style="width:100%">New seed</button></label></div>
