@@ -10,10 +10,10 @@ const presets = {
   'Raw GPS': { nav: 'raw' }, 'Flat out': { pace: 2.2, wind: 8 },
 };
 const live = new Set(['wind', 'gust', 'nav', 'gps', 'camera', 'baro', 'mag', 'radio']);
-const units = { pace: x => x.toFixed(1) + '×', wind: x => x + ' m/s', gust: x => x + ' m/s', noise: x => x + '×' };
+const units = { pace: x => x.toFixed(1) + '×', wind: x => x + ' m/s', gust: x => x + ' m/s', noise: x => x + '×', delay: x => x + '×' };
 $('course').innerHTML = Object.entries(G.courseNames).map(([k, v]) => `<option value="${k}">${v}</option>`).join('');
 $('presets').innerHTML = Object.keys(presets).map(k => `<button type="button" data-p="${k}">${k}</button>`).join('');
-const keys = ['course', 'laps', 'pace', 'wind', 'gust', 'noise', 'nav', 'gps', 'camera', 'baro', 'mag', 'radio', 'seed'];
+const keys = ['course', 'laps', 'pace', 'wind', 'gust', 'noise', 'delay', 'nav', 'gps', 'camera', 'baro', 'mag', 'radio', 'seed'];
 const show = () => {
   for (const k of keys) { const e = $(k); if (e.type === 'checkbox') e.checked = cfg[k]; else e.value = cfg[k]; if (units[k]) $('o-' + k).textContent = units[k](cfg[k]); }
   for (const b of $('presets').children) { const want = { ...G.defaults, ...presets[b.dataset.p] }; b.setAttribute('aria-pressed', keys.every(k => k === 'seed' || k === 'course' || k === 'laps' || want[k] === cfg[k])); }

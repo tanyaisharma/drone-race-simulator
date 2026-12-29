@@ -3,7 +3,8 @@
 const G = globalThis.GNC, { sub, dot, norm, clamp, Rng } = G.m;
 const DT = 0.002, HOLD = 2; // 500 Hz physics, 2 s on the pad before launch
 G.DT = DT;
-G.defaults = { course: 'paddock', laps: 2, pace: 1, wind: 5, windDir: 0.7, gust: 4, noise: 1, seed: 7, gps: true, camera: true, baro: true, mag: true, radio: true, nav: 'ekf' };
+// delay scales G.sensorDelay; allowDelay lets the filter use the time each reading was taken.
+G.defaults = { course: 'paddock', laps: 2, pace: 1, wind: 5, windDir: 0.7, gust: 4, noise: 1, delay: 0, allowDelay: true, seed: 7, gps: true, camera: true, baro: true, mag: true, radio: true, nav: 'ekf' };
 
 class Race {
   constructor(cfg = {}) {
@@ -14,7 +15,7 @@ class Race {
     this.windModel = new G.Wind(c, new Rng(c.seed * 7 + 2));
     this.sensors = new G.Sensors(c, new Rng(c.seed * 7 + 3));
     this.ekf = new G.EKF(this.course.start, this.course.yaw, c.noise);
-    this.ctl = new G.Controller();
+    this.ctl = new G.Controller(); this.line = new G.DelayLine(c.delay); this.imuTaken = 0;
     this.k = 0; this.t = 0; this.s = 0; this.rate = 1; this.next = 0; this.total = c.laps * this.course.gates.length;
     this.results = []; this.lapTimes = []; this.done = false; this.outcome = null; this.finish = null;
     this.lastGps = null; this.seen = []; this.log = [];
@@ -35,24 +36,34 @@ class Race {
     const wind = this.windModel.step(DT, q.p, q.v);
     q.step(this.ctl.cmd, wind, DT); this.t += DT;
     if (k % 2 === 0) { // 250 Hz flight software
-      const dt = 2 * DT, imu = this.sensors.imu(q, dt); e.predict(imu, dt);
+      const dt = 2 * DT, line = this.line, send = (name, z) => line.send(name, k, DT, 2, z);
+      // Readings are taken now and used when they arrive, which with no delay is straight away.
+      send('imu', this.sensors.imu(q, dt));
+      for (const m of line.receive('imu', k)) { e.predict(m.z, dt); this.imuTaken = m.taken; }
+      const age = m => c.allowDelay ? Math.max(0, this.imuTaken - m.taken) * DT : 0; // how far a reading lags the filter
       if (!flying && k % 20 === 4) e.onPad(this.course.start);
-      if (c.baro && k % 20 === 0) e.baro(this.sensors.baro(q), this.t);
-      if (c.mag && k % 20 === 10) e.mag(this.sensors.mag(q), this.t);
+      if (c.baro && k % 20 === 0) send('baro', this.sensors.baro(q));
+      for (const m of line.receive('baro', k)) e.baro(m.z, this.t, age(m));
+      if (c.mag && k % 20 === 10) send('mag', this.sensors.mag(q));
+      for (const m of line.receive('mag', k)) e.mag(m.z, this.t, age(m));
       if ((c.radio || !flying) && k % 6 === 0) { // each of the four beacons about 21 times a second
         const i = k / 6 % 4, z = this.sensors.radio(q, i);
-        if (z !== null) flying ? e.radio(z, i, this.t) : e.calibrate(z, i, this.course.start);
+        if (z !== null) send('radio', { z, i, flying });
       }
+      for (const m of line.receive('radio', k)) { const { z, i } = m.z; m.z.flying ? e.radio(z, i, this.t, age(m)) : e.calibrate(z, i, this.course.start); }
       if (k % 50 === 0) {
         const z = this.sensors.gps(q, 50 * DT);
-        if (c.gps) { this.lastGps = z; e.gps(z, this.t); const d = norm(sub(z.p, q.p)); this.sum.gps += d * d; this.sum.ng++; }
+        if (c.gps) send('gps', z);
       }
+      for (const m of line.receive('gps', k)) { this.lastGps = m.z; e.gps(m.z, this.t, age(m)); const d = norm(sub(m.z.p, q.p)); this.sum.gps += d * d; this.sum.ng++; }
       if (c.camera && k % 16 === 0) { // about 31 Hz, looking for the next two gates
+        const found = [];
+        for (let i = this.next; i < Math.min(this.next + 2, this.total); i++) { const g = this.gate(i), z = this.sensors.camera(q, g); if (z) found.push({ z, g, i }); }
+        send('camera', found);
+      }
+      for (const m of line.receive('camera', k)) {
         this.seen = [];
-        for (let i = this.next; i < Math.min(this.next + 2, this.total); i++) {
-          const g = this.gate(i), z = this.sensors.camera(q, g);
-          if (z && e.camera(z, g.p, this.t)) this.seen.push(i % this.course.gates.length);
-        }
+        for (const { z, g, i } of m.z) if (e.camera(z, g.p, this.t, age(m))) this.seen.push(i % this.course.gates.length);
       }
       const est = this.est = this.estimate();
       // Reference governor: if the drone falls behind along the line, the plan waits for it.

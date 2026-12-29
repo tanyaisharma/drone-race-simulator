@@ -10,7 +10,7 @@ class EKF {
     const S = G.sensorSpec, k = this.k = Math.max(noise, 0.1);
     this.p = p.slice(); this.v = [0, 0, 0]; this.q = qyaw(yaw);
     this.ba = [0, 0, 0]; this.bg = [0, 0, 0]; this.bb = 0; this.gb = [0, 0, 0]; this.cal = G.beacons.map(() => []);
-    this.w = [0, 0, 0]; this.sf = [0, 0, G.g];
+    this.w = [0, 0, 0]; this.sf = [0, 0, G.g]; this.past = []; // recent IMU readings, for looking back in time
     this.P = new Float64Array(N * N); this.T = new Float64Array(N * N);
     const sd = [.05, .05, .05, .02, .02, .02, .03, .03, .05, ...Array(3).fill(S.accBias * k), ...Array(3).fill(S.gyroBias * k), S.baroBias * k, ...Array(3).fill(S.gpsDrift * k)];
     sd.forEach((s, i) => this.P[i * N + i] = s * s);
@@ -18,6 +18,7 @@ class EKF {
   }
   predict(imu, dt) {
     const S = G.sensorSpec, k = this.k, P = this.P, T = this.T;
+    this.past.push({ a: imu.a, w: imu.w, dt }); if (this.past.length > 250) this.past.shift(); // one second
     const a = sub(imu.a, this.ba), w = sub(imu.w, this.bg), R = rotm(this.q);
     const acc = rmul(R, a); acc[2] -= G.g;
     this.sf = a; this.w = w;
@@ -46,6 +47,24 @@ class EKF {
     q(3, (S.acc * k * dt) ** 2); q(6, (S.gyro * k * dt) ** 2);
     q(9, (S.accWalk * k) ** 2 * dt); q(12, (S.gyroWalk * k) ** 2 * dt);
     q(16, (S.gpsDrift * k) ** 2 * (1 - l * l));
+  }
+  // Where the filter now believes the drone was `age` seconds ago: predict() run backwards over the stored IMU readings.
+  at(age) {
+    let p = this.p, v = this.v, q = this.q, left = age;
+    for (let i = this.past.length - 1; i >= 0 && left > 1e-9; left -= this.past[i--].dt) {
+      const { a, w, dt } = this.past[i];
+      q = qnorm(qmul(q, qexp(mul(sub(w, this.bg), -dt))));
+      const acc = rmul(rotm(q), sub(a, this.ba)); acc[2] -= G.g;
+      v = sub(v, mul(acc, dt)); p = p.map((x, j) => x - v[j] * dt - acc[j] * dt * dt / 2);
+    }
+    return { p, v, q, age: age - Math.max(0, left) };
+  }
+  // Rewrite rows of H about a past state in terms of the present error: dp_then = dp - age dv, dtheta_then = R dtheta.
+  // Leaves out the effect of attitude and bias error on the look-back itself, which is small over a tenth of a second.
+  carry(H, s) {
+    if (!s.age) return H;
+    const c = s.q, R = rotm(qmul([c[0], -c[1], -c[2], -c[3]], this.q));
+    return H.map(row => row.flatMap(([i, x]) => i < 3 ? [[i, x], [3 + i, -s.age * x]] : i > 5 && i < 9 ? [0, 1, 2].map(j => [6 + j, x * R[3 * (i - 6) + j]]) : [[i, x]]));
   }
   // H: rows of [column, value] pairs; y: innovation; Rm: dense m x m measurement covariance
   update(name, H, y, Rm, t) {
@@ -76,28 +95,32 @@ class EKF {
     const H = [0, 1, 2, 3, 4, 5].map(i => [[i, 1]]), y = [...sub(pad, this.p), ...mul(this.v, -1)];
     return this.update('pad', H, y, y.map((_, i) => y.map((_, j) => i === j ? (i < 3 ? 0.02 : 0.01) ** 2 : 0)), 0);
   }
-  gps(z, t) {
-    const S = G.sensorSpec, k = this.k, sd = [S.gpsH, S.gpsH, S.gpsV, S.gpsVel, S.gpsVel, S.gpsVel];
+  // Each sensor below takes the age of its reading in seconds, and is compared with the state at that time.
+  gps(z, t, age = 0) {
+    const S = G.sensorSpec, k = this.k, s = this.at(age), sd = [S.gpsH, S.gpsH, S.gpsV, S.gpsVel, S.gpsVel, S.gpsVel];
     const H = [0, 1, 2].map(i => [[i, 1], [16 + i, 1]]).concat([3, 4, 5].map(i => [[i, 1]]));
-    const y = [...sub(z.p, add(this.p, this.gb)), ...sub(z.v, this.v)];
-    return this.update('gps', H, y, sd.map((s, i) => sd.map((_, j) => i === j ? (s * k) ** 2 : 0)), t);
+    const y = [...sub(z.p, add(s.p, this.gb)), ...sub(z.v, s.v)];
+    return this.update('gps', this.carry(H, s), y, sd.map((x, i) => sd.map((_, j) => i === j ? (x * k) ** 2 : 0)), t);
   }
-  baro(z, t) { return this.update('baro', [[[2, 1], [15, 1]]], [z - this.p[2] - this.bb], [[(G.sensorSpec.baro * this.k) ** 2]], t); }
-  mag(z, t) {
-    const h = rtmul(rotm(this.q), G.magField), r = (G.sensorSpec.mag * this.k) ** 2;
-    return this.update('mag', skewRows(h, 6), sub(z, h), [[r, 0, 0], [0, r, 0], [0, 0, r]], t);
+  baro(z, t, age = 0) {
+    const s = this.at(age);
+    return this.update('baro', this.carry([[[2, 1], [15, 1]]], s), [z - s.p[2] - this.bb], [[(G.sensorSpec.baro * this.k) ** 2]], t);
+  }
+  mag(z, t, age = 0) {
+    const s = this.at(age), h = rtmul(rotm(s.q), G.magField), r = (G.sensorSpec.mag * this.k) ** 2;
+    return this.update('mag', this.carry(skewRows(h, 6), s), sub(z, h), [[r, 0, 0], [0, r, 0], [0, 0, r]], t);
   }
   calibrate(z, i, pad) { this.cal[i].push(z - norm(sub(pad, G.beacons[i]))); } // on the pad the true distance is known
-  radio(z, i, t) {
-    const S = G.sensorSpec, d = sub(this.p, G.beacons[i]), L = norm(d), c = this.cal[i];
+  radio(z, i, t, age = 0) {
+    const S = G.sensorSpec, s = this.at(age), d = sub(s.p, G.beacons[i]), L = norm(d), c = this.cal[i];
     if (c.length && !c.offset) { const s = c.slice().sort((a, b) => a - b); c.offset = s[s.length >> 1]; } // median shrugs off echoes
-    return this.update('radio', [[[0, d[0] / L], [1, d[1] / L], [2, d[2] / L]]], [z - (c.offset || 0) - L], [[(S.radio * this.k) ** 2 * 1.2]], t);
+    return this.update('radio', this.carry([[[0, d[0] / L], [1, d[1] / L], [2, d[2] / L]]], s), [z - (c.offset || 0) - L], [[(S.radio * this.k) ** 2 * 1.2]], t);
   }
-  camera(z, gatePos, t) { // z = R' (gate - p), so it corrects both position and attitude
-    const S = G.sensorSpec, k = this.k, R = rotm(this.q), h = rtmul(R, sub(gatePos, this.p)), L = norm(h), u = mul(h, 1 / L);
+  camera(z, gatePos, t, age = 0) { // z = R' (gate - p), so it corrects both position and attitude
+    const S = G.sensorSpec, k = this.k, s = this.at(age), R = rotm(s.q), h = rtmul(R, sub(gatePos, s.p)), L = norm(h), u = mul(h, 1 / L);
     const H = skewRows(h, 6); H.forEach((row, i) => { for (let j = 0; j < 3; j++) row.push([j, -R[3 * j + i]]); });
     const a = (k * (S.camLat * L + 0.02)) ** 2, b = (k * (S.camRange * L + 0.03)) ** 2;
-    return this.update('camera', H, sub(z, h), u.map((x, i) => u.map((y, j) => (i === j ? a : 0) + (b - a) * x * y)), t);
+    return this.update('camera', this.carry(H, s), sub(z, h), u.map((x, i) => u.map((y, j) => (i === j ? a : 0) + (b - a) * x * y)), t);
   }
   sigma() { return [0, 1, 2].map(i => Math.sqrt(this.P[i * (N + 1)])); }
   nees(truth) { // normalised position error squared; averages 3 when the filter is honest
