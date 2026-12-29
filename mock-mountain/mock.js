@@ -1,0 +1,141 @@
+{
+const G = GNC, $ = id => document.getElementById(id), { sub, norm } = G.m, calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const cfg = { ...G.defaults }, ui = { view: 'brief', cam: 'chase', rate: 1, sheet: false };
+const live = new Set(['wind', 'gust', 'nav', 'gps', 'camera', 'baro', 'mag', 'radio']);
+const sliders = [['pace', 'Pace', 0.5, 2.2, 0.1, x => x.toFixed(1) + '×'], ['wind', 'Wind', 0, 16, 1, x => x + ' m/s'], ['gust', 'Gusts up to', 0, 14, 1, x => x + ' m/s'], ['noise', 'Sensor noise', 0, 5, 0.5, x => x + '×']];
+const sensors = [['gps', 'GPS'], ['camera', 'Gap camera'], ['baro', 'Barometer'], ['mag', 'Compass'], ['radio', 'Radio beacons']];
+const presets = { 'Race day': {}, 'Storm': { wind: 14, gust: 12 }, 'Noisy, no camera': { camera: false, noise: 3 }, 'Raw GPS': { nav: 'raw' }, 'Flat out': { pace: 2.2, wind: 8 } };
+let race, world, playing = false, acc = 0, fixes = [], path = [], lastFix = null, last = 0, tick = 0, busy = false;
+
+// ---------- build ----------
+const curve = (P, close) => { const n = P.length, at = i => close ? P[(i + n) % n] : P[Math.min(n - 1, Math.max(0, i))]; let d = `M${P[0]}`; for (let i = 0; i < (close ? n : n - 1); i++) { const a = at(i - 1), b = at(i), c = at(i + 1), e = at(i + 2); d += `C${b[0] + (c[0] - a[0]) / 6},${b[1] + (c[1] - a[1]) / 6} ${c[0] - (e[0] - b[0]) / 6},${c[1] - (e[1] - b[1]) / 6} ${c}`; } return d; };
+const drawCourses = () => { $('courses').innerHTML = Object.entries(G.courseNames).map(([k, v]) => { const P = G.course(k, cfg.seed).gates.map(g => [g.p[0], -g.p[1]]); return `<button data-k="${k}"><svg viewBox="-32 -24 64 48" aria-hidden="true"><path d="${curve(P, true)}"/>${P.map(p => `<circle cx="${p[0]}" cy="${p[1]}" r="1.7"/>`).join('')}</svg>${v}</button>`; }).join(''); };
+$('presets').innerHTML = Object.keys(presets).map(k => `<button type="button" data-p="${k}">${k}</button>`).join('');
+$('sliders').innerHTML = sliders.map(([k, n, a, b, s]) => `<label for="${k}">${n}<output id="o-${k}"></output><input type="range" id="${k}" min="${a}" max="${b}" step="${s}"></label>`).join('');
+$('sensors').insertAdjacentHTML('beforeend', sensors.map(([k, n]) => `<label for="${k}">${n}<input type="checkbox" id="${k}"></label>`).join(''));
+const defs = [
+  { t: 'Position error', u: 'm', dp: 2, min: 1, s: [['GPS', 'gps', '#a08f7c'], ['Filter', 'est', '#bfe3f2']] },
+  { t: 'Filter error and its own 3-sigma bound', u: 'cm', k: 100, dp: 0, min: 20, area: ['Bound', 'sig', '#26343c', 3], s: [['Filter', 'est', '#bfe3f2']] },
+  { t: 'Wind, actual and felt', u: 'm/s', dp: 1, min: 4, s: [['Actual', 'wind', '#a08f7c'], ['Drone’s estimate', 'windEst', '#bfe3f2']] }];
+$('tele').innerHTML = defs.map((d, i) => `<div><h2>${d.t}</h2><p id="l${i}"></p><canvas id="c${i}" role="img" aria-label="${d.t} over race time"></canvas></div>`).join('');
+
+// ---------- state to screen ----------
+const show = () => {
+  document.body.dataset.view = ui.view; $('sheet').hidden = !ui.sheet; $('cond').setAttribute('aria-expanded', ui.sheet);
+  for (const b of document.querySelectorAll('[data-go]')) b.dataset.go === ui.view ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current');
+  for (const b of $('cam').children) b.setAttribute('aria-pressed', b.dataset.c === ui.cam);
+  for (const b of $('courses').children) b.setAttribute('aria-pressed', b.dataset.k === cfg.course);
+  for (const [k, , a, b, , f] of sliders) { $(k).value = cfg[k]; $(k).style.setProperty('--p', (cfg[k] - a) / (b - a) * 100 + '%'); $('o-' + k).textContent = f(cfg[k]); }
+  for (const [k] of sensors) $(k).checked = cfg[k];
+  for (const k of ['nav', 'laps', 'seed']) $(k).value = cfg[k];
+  for (const b of $('presets').children) { const w = { ...G.defaults, ...presets[b.dataset.p] }; b.setAttribute('aria-pressed', [...sliders, ...sensors, ['nav']].every(([k]) => w[k] === cfg[k])); }
+  $('rate').textContent = { 0.25: '¼×', 0.5: '½×', 1: '1×', 2: '2×' }[ui.rate]; $('again').hidden = race.done; $('play').textContent = race.done ? 'Fly again' : playing ? 'Pause' : race.t ? 'Resume' : 'Launch';
+  document.documentElement.style.setProperty('--dock', $('dock').offsetHeight + 'px');
+};
+const finishT = () => race.traj.t0[race.total];
+const restart = go => {
+  race = new G.Race(cfg); race.calm = calm; acc = 0; fixes = []; path = []; lastFix = null; playing = go; $('debrief').hidden = true; world?.load(race);
+  const g = race.course.gates; let len = 0, a = race.traj.at(race.traj.t0[1]).p, top = 0; const end = race.traj.t0[g.length] + (cfg.laps > 1 ? race.traj.T[g.length] : 0);
+  for (let i = 1; i <= 400; i++) { const x = race.traj.at(race.traj.t0[1] + (end - race.traj.t0[1]) * i / 400); len += norm(sub(x.p, a)); a = x.p; top = Math.max(top, norm(x.v)); }
+  $('name').textContent = race.course.name;
+  $('facts').innerHTML = [['Gaps', g.length], ['Lap', len.toFixed(0) + ' m'], ['Highest', Math.max(...g.map(x => x.p[2])).toFixed(1) + ' m'], ['Top speed', top.toFixed(1) + ' m/s'], ['Planned time', finishT().toFixed(1) + ' s']].map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('');
+  $('line').innerHTML = '<i></i>' + Array.from({ length: race.total }, (_, i) => `<u class="${(i + 1) % g.length ? '' : 'lap'}" style="left:calc(${race.traj.t0[i + 1] / finishT() * 100}% - 1px)"></u>`).join('');
+  const P = Array.from({ length: 160 }, (_, i) => race.traj.at(finishT() * i / 159).p); $('map').setAttribute('viewBox', '-33 -22 66 44');
+  $('map').innerHTML = `<path vector-effect="non-scaling-stroke" d="${curve(P.map(p => [+p[0].toFixed(2), +(-p[1]).toFixed(2)]))}"/>${g.map(x => `<circle cx="${x.p[0]}" cy="${-x.p[1]}" r=".9"/>`).join('')}<circle class="me" r="1.7" vector-effect="non-scaling-stroke"/>`;
+  show(); hud(); charts();
+};
+const hud = () => {
+  const q = race.quad, t = Math.max(0, (race.finish ?? race.t) - G.HOLD), w = race.windModel.now || [0, 0, 0];
+  $('r-v').textContent = norm(q.v).toFixed(1); $('r-t').textContent = t.toFixed(1) + ' s'; $('r-g').textContent = `${race.results.filter(x => x.ok).length} of ${race.total}`; $('r-e').textContent = (100 * norm(sub(race.ekf.p, q.p))).toFixed(0) + ' cm'; $('r-w').textContent = Math.hypot(w[0], w[1]).toFixed(1) + ' m/s';
+  $('line').firstChild.style.transform = `scaleX(${Math.min(1, race.s / finishT())})`; race.results.forEach(x => { if (!x.ok) $('line').children[x.gate + 1].classList.add('no'); });
+  const me = $('map').lastChild; me.setAttribute('cx', q.p[0]); me.setAttribute('cy', -q.p[1]);
+};
+const say = x => String(x ?? '').replace(/\bgate/g, 'gap');
+const debrief = () => {
+  const r = race, why = say(r.why), off = r.results.filter(x => x.off != null).sort((a, b) => b.off - a.off)[0], laps = r.lapTimes.map(x => x.toFixed(2) + ' s').join(', ');
+  $('d-t').textContent = r.outcome === 'clean' ? r.time.toFixed(2) + ' s' : r.outcome === 'crash' ? 'Crashed' : r.outcome === 'missed' ? 'Missed a gap' : 'Timed out';
+  $('d-s').textContent = r.outcome === 'clean' ? `Clean race. ${r.lapTimes.length > 1 ? 'Laps' : 'Lap'} ${laps}. Its widest pass was gap ${off.gate % r.course.gates.length + 1}, ${(off.off * 100).toFixed(0)} cm from centre.` : `The drone ${r.outcome === 'crash' ? (/^clipped/.test(why) ? why : 'went down: ' + why) : r.outcome === 'missed' ? why + ' of ' + r.total + ' gaps' : why} after passing ${r.results.filter(x => x.ok).length} of ${r.total} gaps.`;
+  $('debrief').hidden = false;
+};
+
+// ---------- charts ----------
+let hover = null;
+defs.forEach((d, i) => { const c = $('c' + i); c.onpointermove = e => { const b = c.getBoundingClientRect(); hover = (e.clientX - b.left - 32) / (b.width - 36); charts(); }; c.onpointerleave = () => { hover = null; charts(); }; });
+const charts = () => {
+  if (ui.view !== 'telemetry') return; const L = race.log, tEnd = Math.max(8, L.length ? L[L.length - 1].t : 0), at = hover === null ? L.length - 1 : Math.min(L.length - 1, Math.max(0, Math.round(hover * tEnd * 50))), r = L[at];
+  defs.forEach((d, i) => {
+    const c = $('c' + i), W = c.clientWidth, H = c.clientHeight, dpr = Math.min(2, devicePixelRatio), k = d.k || 1; if (c.width !== Math.round(W * dpr) || c.height !== Math.round(H * dpr)) { c.width = Math.round(W * dpr); c.height = Math.round(H * dpr); }
+    const x = c.getContext('2d'); x.setTransform(dpr, 0, 0, dpr, 0, 0); x.clearRect(0, 0, W, H); x.font = '13px "Hanken Grotesk",sans-serif';
+    let top = d.min; for (const q of L) { for (const s of d.s) top = Math.max(top, (q[s[1]] || 0) * k); if (d.area) top = Math.max(top, q[d.area[1]] * d.area[3] * k); } top = [1, 2, 4, 5, 10].map(n => n * 10 ** Math.floor(Math.log10(top))).find(n => n >= top - 1e-9);
+    const X = t => 32 + t / tEnd * (W - 36), Y = v => H - 22 - v / top * (H - 32); x.fillStyle = '#98a1a6'; x.strokeStyle = '#262c30'; x.textBaseline = 'middle';
+    for (const f of [0, 0.5, 1]) { const y = Math.round(Y(top * f)) + 0.5; x.beginPath(); x.moveTo(32, y); x.lineTo(W, y); x.stroke(); x.fillText(String(+(top * f).toFixed(2)), 0, y); }
+    x.textBaseline = 'alphabetic'; x.fillText('0 s', 32, H - 4); x.textAlign = 'right'; x.fillText(tEnd.toFixed(0) + ' s', W, H - 4); x.textAlign = 'left';
+    const st = Math.max(1, Math.floor(L.length / W / 1.5));
+    if (d.area && L.length > 1) { x.fillStyle = d.area[2]; x.beginPath(); x.moveTo(X(L[0].t), Y(0)); for (let j = 0; j < L.length; j += st) x.lineTo(X(L[j].t), Y(L[j][d.area[1]] * d.area[3] * k)); x.lineTo(X(L[L.length - 1].t), Y(0)); x.fill(); }
+    for (const [, f, v] of d.s) { x.strokeStyle = v; x.lineWidth = 1.75; x.beginPath(); let on = false; for (let j = 0; j < L.length; j += st) { const q = L[j][f]; if (q === null) { on = false; continue; } x[on ? 'lineTo' : 'moveTo'](X(L[j].t), Y(q * k)); on = true; } x.stroke(); }
+    if (r && hover !== null) { x.strokeStyle = '#eef2f3'; x.lineWidth = 1; x.beginPath(); x.moveTo(X(r.t), 8); x.lineTo(X(r.t), H - 22); x.stroke(); }
+    $('l' + i).innerHTML = [...d.s, ...(d.area ? [d.area] : [])].map(s => { const v = r?.[s[1]]; return `<span><i style="--c:${s[2]}"></i>${s[0]} ${v == null ? '–' : (v * k * (s[3] || 1)).toFixed(d.dp) + ' ' + d.u}</span>`; }).join('') + (r && hover !== null ? `<span>at ${r.t.toFixed(1)} s</span>` : '');
+  });
+};
+
+// ---------- trials ----------
+let job = 0, out = [], ranKey = '';
+const tKey = () => JSON.stringify({ ...cfg, seed: 0 });
+const bars = () => {
+  const top = Math.max(0.01, ...out.filter(x => x.r.outcome === 'clean').map(x => x.r.est)); $('bars').innerHTML = out.map(({ r, c }) => `<button class="${r.outcome === 'clean' ? '' : 'no'}" data-s="${c.seed}" aria-label="Fly seed ${c.seed}: ${r.outcome === 'clean' ? 'clean, ' + r.time.toFixed(2) + ' s' : say(r.why)}" title="Seed ${c.seed}: ${r.outcome === 'clean' ? r.time.toFixed(2) + ' s' : say(r.why)}"><i style="height:${r.outcome === 'clean' ? Math.max(3, r.est / top * 92) : 100}%"></i></button>`).join('');
+  const ok = out.filter(x => x.r.outcome === 'clean'), t = ok.map(x => x.r.time).sort((a, b) => a - b); $('t-n').textContent = `${ok.length} of ${out.length} clean`;
+  $('t-s').textContent = (t.length ? `Median race ${t[t.length >> 1].toFixed(2)} s. ` : '') + (out.length ? `Average filter error ${(100 * out.reduce((a, x) => a + x.r.est, 0) / out.length).toFixed(0)} cm.` : 'Flying the current conditions with 40 different seeds.');
+  $('t-k').textContent = `Filter error for each seed, tallest ${(top * 100).toFixed(0)} cm. ${ok.length < out.length ? 'Failed races are rust. ' : ''}Pick a bar to watch that race.`;
+};
+const trials = () => {
+  const id = ++job, c = { ...cfg }; out = []; ranKey = tKey(); busy = true; $('t-run').textContent = 'Stop'; bars();
+  const go = () => { if (id !== job) return; const k = { ...c, seed: out.length + 1 }; out.push({ c: k, r: new G.Race(k).run() }); bars(); if (out.length < 40) setTimeout(go, 16); else { busy = false; $('t-run').textContent = 'Run again'; } }; setTimeout(go, 60);
+};
+$('t-run').onclick = () => { if (busy) { job++; busy = false; $('t-run').textContent = 'Run again'; } else trials(); };
+$('bars').onclick = e => { const s = e.target.closest('button')?.dataset.s; if (!s) return; Object.assign(cfg, out[s - 1].c); job++; if (busy) { busy = false; $('t-run').textContent = 'Run again'; } ui.view = 'fly'; restart(true); };
+
+// ---------- input ----------
+const go = v => { const was = ui.view; ui.view = v; if (v === 'trials') { playing = false; if (ranKey !== tKey()) trials(); } if (v === 'brief' && was !== 'brief') return restart(false); if ((v === 'fly' || v === 'telemetry') && (was === 'brief' || was === 'trials') && !race.done) playing = true; show(); charts(); };
+document.querySelector('nav').onclick = e => { if (e.target.dataset.go) go(e.target.dataset.go); };
+$('cond').onclick = () => { ui.sheet = !ui.sheet; show(); };
+addEventListener('keydown', e => { if (e.key === 'Escape' && ui.sheet) { ui.sheet = false; show(); $('cond').focus(); } });
+$('courses').onclick = e => { const k = e.target.closest('button')?.dataset.k; if (k) { cfg.course = k; restart(false); } };
+$('launch').onclick = () => { ui.view = 'fly'; if (innerWidth < 900) ui.sheet = false; restart(true); };
+$('again').onclick = () => restart(true);
+$('play').onclick = () => { if (race.done) restart(true); else { playing = !playing; show(); } };
+$('rate').onclick = () => { ui.rate = { 1: 2, 2: 0.25, 0.25: 0.5, 0.5: 1 }[ui.rate]; show(); };
+$('cam').onclick = e => { if (e.target.dataset.c) { ui.cam = e.target.dataset.c; show(); } };
+$('sheet').onsubmit = e => e.preventDefault();
+const change = (k, v) => { cfg[k] = v; if (live.has(k)) { race.cfg[k] = v; show(); } else { if (k === 'seed') drawCourses(); restart(playing || (ui.view !== 'brief' && ui.view !== 'trials')); } if (ui.view === 'trials') trials(); };
+for (const [k] of sliders) $(k).addEventListener(live.has(k) ? 'input' : 'change', () => change(k, +$(k).value));
+for (const [k, , , , , f] of sliders) if (!live.has(k)) $(k).addEventListener('input', () => { $('o-' + k).textContent = f(+$(k).value); });
+for (const [k] of sensors) $(k).onchange = () => change(k, $(k).checked);
+$('nav').onchange = () => change('nav', $('nav').value); $('laps').onchange = () => change('laps', +$('laps').value);
+$('seed').onchange = () => change('seed', Math.min(99999, Math.max(1, Math.round(+$('seed').value) || 1)));
+$('presets').onclick = e => { const p = e.target.dataset.p; if (!p) return; Object.assign(cfg, G.defaults, presets[p], { seed: cfg.seed, course: cfg.course, laps: cfg.laps }); restart(ui.view === 'fly' || ui.view === 'telemetry'); if (ui.view === 'trials') trials(); };
+
+// ---------- loop ----------
+const frame = now => {
+  const dt = Math.min(0.05, (now - last) / 1000 || 0); last = now; let adv = 0;
+  if (playing && !race.done) {
+    acc += dt * ui.rate;
+    while (acc >= G.DT && !race.done) { race.step(); acc -= G.DT; adv += G.DT; if (race.k % 10 === 0) path.push(race.quad.p.slice()); if (race.lastGps && race.lastGps !== lastFix) { lastFix = race.lastGps; if (race.t > G.HOLD) fixes.push(lastFix.p); if (fixes.length > 25) fixes.shift(); } }
+    if (race.done) { playing = false; debrief(); show(); } if (++tick % 4 === 0 || race.done) { hud(); charts(); }
+  }
+  if (world && !(ui.view === 'trials' && busy && tick++ % 4)) {
+    const wide = innerWidth > 900, brief = ui.view === 'brief' || ui.view === 'trials', view = brief ? 'brief' : ui.cam;
+    world.draw(race, adv, fixes, path, view, { r: (ui.sheet && wide ? 400 : 0) - (ui.view === 'brief' && wide ? innerWidth * 0.2 : 0), b: $('dock').offsetHeight * (ui.view === 'brief' ? (wide ? 0.4 : 1.6) : 0.9) - (race.done && ui.view === 'fly' ? innerHeight * 0.22 : 0) }, dt);
+    const g = race.next < race.total ? race.gate(race.next) : null, at = g && !brief && view !== 'fpv' && !race.done && norm(sub(g.p, race.quad.p)) > 4 ? world.where([g.p[0] - 1.65 * g.l[0], g.p[1] - 1.65 * g.l[1], g.p[2] + 1.2]) : null, tag = $('tag');
+    if (at && at.front && at.x > 20 && !(at.x < 280 && at.y < 270) && at.x < innerWidth - 120 - (ui.sheet ? 400 : 0) && at.y > 90 && at.y < innerHeight - $('dock').offsetHeight - 50) { tag.style.opacity = 1; tag.style.transform = `translate(${at.x.toFixed(1)}px,${at.y.toFixed(1)}px)`; tag.firstChild.textContent = `Gap ${race.next % race.course.gates.length + 1}`; tag.lastChild.textContent = norm(sub(g.p, race.quad.p)).toFixed(0) + ' m'; } else tag.style.opacity = 0;
+  }
+  requestAnimationFrame(frame);
+};
+const boot = d => {
+  if (d?.cfg) Object.assign(cfg, d.cfg); if (d?.ui) Object.assign(ui, d.ui); drawCourses();
+  try { world = makeWorld($('gl')); } catch (e) { console.warn('No 3D view:', e.message); }
+  restart(ui.view === 'fly' || ui.view === 'telemetry'); if (ui.view === 'trials') trials(); requestAnimationFrame(frame);
+};
+const dockSize = new ResizeObserver(() => { if (race) { document.documentElement.style.setProperty('--dock', $('dock').offsetHeight + 'px'); charts(); } }); dockSize.observe($('dock'));
+window.claude?.hot?.snapshot(() => ({ cfg, ui }));
+if (window.claude?.hot?.ready) window.claude.hot.ready(boot); else boot(window.claude?.hot?.data);
+}
