@@ -55,6 +55,12 @@ const unit = () => {
   const r1 = new G.Race({ seed: 3 }).run(), r2 = new G.Race({ seed: 3 }).run(), r3 = new G.Race({ seed: 4 }).run();
   check('same seed gives the same race', JSON.stringify(r1) === JSON.stringify(r2)); check('different seed gives a different race', r1.est !== r3.est);
   const p = new G.Race({ ...still, nav: 'truth' }).run(); check('perfect sensors, no wind: clean', p.outcome === 'clean' && p.trk < 0.15, `tracking ${p.trk.toFixed(3)} m`);
+  // Raw GPS mode must not borrow the filter's position or velocity, even when GPS never gives a fix.
+  const blind = new G.Race({ seed: 101, nav: 'raw', gps: false }); blind.run();
+  check('raw GPS mode with GPS off stays on the pad', blind.outcome === 'grounded' && blind.t < G.HOLD + 0.01 && norm(sub(blind.quad.p, blind.course.start)) < 0.05, `${blind.outcome}: ${blind.why}`);
+  const swap = new G.Race({ seed: 101, gps: false }); while (swap.t < G.HOLD + 2) swap.step();
+  swap.cfg.nav = 'raw'; let own = true; for (let i = 0; i < 250 && !swap.done; i++) { swap.step(); if (swap.k % 2 === 1) own &&= norm(sub(swap.est.p, swap.course.start)) === 0 && norm(swap.est.v) === 0; }
+  check('switching to raw GPS in flight without a fix does not steer by the filter', own && norm(sub(swap.ekf.p, swap.course.start)) > 1);
 };
 
 // Regressions for crashes seen with the sliders turned up.
@@ -104,7 +110,8 @@ const suites = {
   ablation: () => {
     mc('no GPS', { gps: false }, o => o.clean >= 0.9);
     mc('no camera or beacons', { camera: false, radio: false }, o => o.est > 0.1);
-    mc('raw GPS, no filter', { nav: 'raw' }, o => o.clean < 0.3); // these two are expected to lose the race
+    mc('raw GPS, no filter', { nav: 'raw' }, o => o.clean < 0.3); // these three are expected to lose the race
+    mc('raw GPS mode, GPS off', { nav: 'raw', gps: false }, o => o.clean === 0);
     mc('IMU only', { gps: false, camera: false, baro: false, mag: false, radio: false }, o => o.clean < 0.3);
   },
 };
