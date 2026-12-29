@@ -44,7 +44,7 @@ Clean races out of 100: 25 on each course, 2 laps, seeds 701 to 725, none of whi
 | Gate camera off, everything at maximum | 88 | 27 cm |
 | Gate camera and radio beacons off, 3x noise | 53 | 50 cm |
 
-The gate camera and the beacons back each other up. With both off, nothing corrects slow GPS drift, so with poor sensors the error approaches the size of the gate opening. Steering on raw GPS, or on the motion sensor alone, loses nearly every race.
+The gate camera and the beacons back each other up. With both off, nothing corrects slow GPS drift, so with poor sensors the error approaches the size of the gate opening. Steering on raw GPS, or on the motion sensor alone, loses nearly every race. Raw GPS mode with GPS switched off has no fix to steer by, so the drone stays on its pad.
 
 ## Simplifications
 

@@ -190,7 +190,7 @@ const restart = () => {
 const say = () => {
   const r = race, m = $('msg'); m.hidden = false;
   const best = r.lapTimes.length ? `, best lap ${Math.min(...r.lapTimes).toFixed(2)} s` : '';
-  m.textContent = { clean: `Clean race: ${r.time?.toFixed(2)} s${best}.`, missed: `Finished in ${r.time?.toFixed(2)} s with ${r.results.filter(x => !x.ok).length} gates missed.`, crash: `Crashed: ${r.why} after ${Math.max(0, r.t - G.HOLD).toFixed(1)} s.`, timeout: 'Ran out of time.' }[r.outcome];
+  m.textContent = { clean: `Clean race: ${r.time?.toFixed(2)} s${best}.`, missed: `Finished in ${r.time?.toFixed(2)} s with ${r.results.filter(x => !x.ok).length} gates missed.`, crash: `Crashed: ${r.why} after ${Math.max(0, r.t - G.HOLD).toFixed(1)} s.`, timeout: 'Ran out of time.', grounded: 'Stayed on the pad: raw GPS steering needs a GPS fix, and GPS is off.' }[r.outcome];
 };
 const hud = () => {
   const r = race, t = r.time ?? Math.max(0, r.t - G.HOLD), w = r.windModel.now, e = norm(sub(r.ekf.p, r.quad.p));

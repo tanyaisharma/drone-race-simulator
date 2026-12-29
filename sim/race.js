@@ -24,7 +24,10 @@ class Race {
   estimate() {
     const e = this.ekf, q = this.quad, nav = this.cfg.nav;
     if (nav === 'truth') return { p: q.p, v: q.v, q: q.q, w: q.w, sf: q.sf };
-    if (nav === 'raw' && this.lastGps) return { p: this.lastGps.p, v: this.lastGps.v, q: e.q, w: e.w, sf: e.sf };
+    if (nav === 'raw') { // position and velocity never come from the filter; GPS cannot sense attitude, so that still does
+      const z = this.lastGps || { p: this.course.start, v: [0, 0, 0] }; // switched to raw in flight with no fix ever: all it knows is its pad
+      return { p: z.p, v: z.v, q: e.q, w: e.w, sf: e.sf };
+    }
     return { p: e.p, v: e.v, q: e.q, w: e.w, sf: e.sf };
   }
   gate(i) { return this.course.gates[i % this.course.gates.length]; }
@@ -32,6 +35,10 @@ class Race {
     if (this.done) return;
     const c = this.cfg, q = this.quad, e = this.ekf, k = this.k++, prev = q.p;
     const flying = this.t >= HOLD;
+    if (flying && !this.launched) {
+      if (c.nav === 'raw' && !this.lastGps) { this.done = true; this.outcome = 'grounded'; this.why = 'no GPS fix'; return; } // nothing to steer by
+      this.launched = true;
+    }
     const wind = this.windModel.step(DT, q.p, q.v);
     q.step(this.ctl.cmd, wind, DT); this.t += DT;
     if (k % 2 === 0) { // 250 Hz flight software
