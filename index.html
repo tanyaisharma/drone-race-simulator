@@ -47,9 +47,9 @@ ol{list-style:none;margin:18px 0 0;padding:0;display:grid;gap:18px 28px;grid-tem
   <select id="view" aria-label="Camera"><option value="chase">Chase camera</option><option value="fpv">Onboard camera</option><option value="over">Overview</option></select>
  </div>
  <div id="stage" aria-label="3D view of the race"><canvas id="gl"></canvas>
-  <div id="key"><span style="--c:#fff">Flown path</span><span style="--c:#2f86f0">Where the filter thinks it is</span><span style="--c:#ffd21f">GPS fixes</span></div>
+  <div id="key"><span style="--c:#fff">Flown path</span><span style="--c:#2f86f0">Where the filter thinks it is</span><span style="--c:#ffd21f">GPS fixes</span><span style="--c:#d3212c">Failed tries</span></div>
   <div id="msg" role="status" hidden></div>
-  <div id="hud"><div>Time<b id="h-t">0.0 s</b></div><div>Flight path<b id="h-p">Racing line</b></div><div>Gate<b id="h-g">0 / 0</b></div><div>Speed<b id="h-s">0 m/s</b></div><div>Filter error<b id="h-e">0 cm</b></div><div>Wind<b id="h-w">0 m/s</b></div></div>
+  <div id="hud"><div>Time<b id="h-t">0.0 s</b></div><div>Try<b id="h-p">1</b></div><div>Gate<b id="h-g">0 / 0</b></div><div>Speed<b id="h-s">0 m/s</b></div><div>Filter error<b id="h-e">0 cm</b></div><div>Wind<b id="h-w">0 m/s</b></div></div>
  </div>
  <form id="panel">
   <div class="row" id="presets"></div>
@@ -61,20 +61,22 @@ ol{list-style:none;margin:18px 0 0;padding:0;display:grid;gap:18px 28px;grid-tem
   <label>Steer using<select id="nav"><option value="ekf">Kalman filter</option><option value="raw">Raw GPS position, no filter</option><option value="truth">Perfect knowledge</option></select></label>
   <fieldset><legend>Sensors the filter can use</legend><label><input type="checkbox" id="gps">GPS</label><label><input type="checkbox" id="camera">Gate camera</label><label><input type="checkbox" id="baro">Barometer</label><label><input type="checkbox" id="mag">Compass</label><label><input type="checkbox" id="radio">Radio beacons</label></fieldset>
   <div class="two"><label>Seed<input type="number" id="seed" min="1" max="99999" step="1"></label><label>&nbsp;<button type="button" id="dice" style="width:100%">New seed</button></label></div>
-  <label class="check"><input type="checkbox" id="retry" checked>If a race fails, try another flight path</label>
+  <label class="check"><input type="checkbox" id="retry" checked>Learn from failed races</label>
+  <button type="button" id="forget">Forget what it learned</button>
   <p class="note">Wind, steering and sensors change mid-flight. Everything else restarts the race.</p>
  </form>
 </main>
 <section class="wrap"><h2>What the drone knows</h2><p class="note">Point at a chart to read a moment.</p><div id="charts"></div></section>
-<section class="batch"><div class="wrap"><h2>Would it survive 40 races?</h2><p>Flies the settings above with 40 different seeds: new gusts, noise and motor mismatch each time. A race that fails is flown again on the other flight paths, if that is switched on. Pick any result to watch it.</p>
+<section class="batch"><div class="wrap"><h2>Would it survive 40 races?</h2><p>Flies the settings above with 40 different seeds: new gusts, noise and motor mismatch each time. With learning on, the drone retries each race it fails, and takes what it learns about the gates into the next race. Pick any result to watch it.</p>
  <div class="row" style="margin-top:14px"><button class="main" id="run">Run 40 races</button></div><p id="sum" role="status"></p><div id="cells"></div></div></section>
 <section class="wrap"><h2>How it flies itself</h2><ol>
  <li><h3>Sense</h3><p>The motion sensor reports 250 times a second, the gate camera 31, the barometer and compass 25, each radio beacon 21, and GPS 10. All have noise, and most have an offset.</p></li>
  <li><h3>Estimate</h3><p>A 19-state extended Kalman filter tracks position, velocity, attitude and the sensors' own drift. It rejects readings that don't fit.</p></li>
- <li><h3>Plan</h3><p>A minimum-snap racing line runs through every gate centre. Its timing is optimised within thrust, speed and turn-rate limits. If the race fails, it tries a wider line, then a tighter one.</p></li>
+ <li><h3>Plan</h3><p>A minimum-snap racing line runs through every gate centre. Its timing is optimised within thrust, speed and turn-rate limits.</p></li>
  <li><h3>Control</h3><p>A geometric controller tilts the thrust to follow the line. It works out the wind from the drag it feels and leans against it.</p></li>
+ <li><h3>Learn</h3><p>After a failed race it works out which gate went wrong and why. It then aims off to cancel the miss, or slows down where the wind pushed it, and flies again.</p></li>
 </ol></section>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
-<script src="sim/math.js"></script><script src="sim/vehicle.js"></script><script src="sim/ekf.js"></script><script src="sim/guidance.js"></script><script src="sim/control.js"></script><script src="sim/race.js"></script>
+<script src="sim/math.js"></script><script src="sim/vehicle.js"></script><script src="sim/ekf.js"></script><script src="sim/guidance.js"></script><script src="sim/control.js"></script><script src="sim/race.js"></script><script src="sim/learn.js"></script>
 <script src="viewer.js"></script>
 </body></html>

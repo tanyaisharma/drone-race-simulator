@@ -23,13 +23,19 @@ Run the tests (Node if installed, otherwise the JavaScript engine built into mac
 | `sim/guidance.js` | Courses and the minimum-snap racing line, with optimised segment times |
 | `sim/control.js` | Geometric attitude controller, wind estimate from drag, motor mixer |
 | `sim/race.js` | Clock, sensor scheduling, gate referee, logging |
+| `sim/learn.js` | Debrief after a failed race, and the lessons the next plan uses |
 | `viewer.js`, `index.html` | 3D view, controls, charts, 40-race batch |
 
 **Estimation.** While the drone waits on its pad, the known position and zero speed hold the estimate still. The filter tracks position, velocity, attitude, accelerometer and gyro bias, barometer bias and slow GPS drift. The gate camera measures the vector to a gate at a known position, which corrects position and attitude and exposes the GPS drift. Four radio beacons (ultra-wideband style) at surveyed positions give distances with noise, dropouts and false echoes. Each beacon's fixed offset is measured on the pad before launch.
 
 **Guidance.** Segments are 7th-order polynomials, continuous through the 6th derivative. A coordinate search shortens the segment times; a uniform slow-down then enforces thrust, speed and body-rate limits, including the thrust needed to beat drag, with some kept in reserve for corrections. If the drone falls behind, the plan waits for it.
 
-**Another path.** If a race fails, the drone flies it again with the same seed and conditions on a wide line, then on a tight one, and stops at the first clean race. Both go through every gate centre and bend away from the racing line in between: 1.5 m to the outside of each turn, or 1 m to the inside, less where that would brush a gate or the ground. Switch this off with the checkbox under the seed.
+**Learning.** After a failed race the drone works out which gate went wrong, by how much, and whether it misjudged its position or was pushed off its line. It keeps two kinds of lesson and flies again, up to six tries:
+
+- *Aim*, per gate passage: aim off to cancel the miss, up to 2 m each way. This fits the race it came from, where the same errors come back.
+- *Care*, per gate: slow down where it was pushed off its line. This is kept for new seeds on the same course and settings.
+
+This is trial-and-error correction (iterative learning control), not a neural network. The debrief uses the true position, as a crash site would show it; in flight the drone has only its sensors. The checkbox under the seed switches learning off, and the button below it clears what was learned.
 
 **Control.** Position error sets a desired acceleration, which sets thrust and attitude. Planned jerk feeds the body rates forward. The accelerometer minus expected motor thrust gives drag, and drag gives the wind to lean against.
 
@@ -46,14 +52,15 @@ Clean races out of 100: 25 on each course, 2 laps, seeds 701 to 725, none of whi
 | Gate camera off, everything at maximum | 88 | 27 cm |
 | Gate camera and radio beacons off, 3x noise | 53 | 50 cm |
 
-Flying failed races again on the other paths, on the same 100 races:
+Learning from failure, on the same 100 races, by number of tries:
 
-| Case | Clean first time | Clean after trying other paths |
-| --- | --- | --- |
-| Gate camera off, everything at maximum | 88 | 98 |
-| Gate camera and radio beacons off, 3x noise | 53 | 65 |
+| Case | 1 | 2 | 3 | 4 | 5 | 6 |
+| --- | --- | --- | --- | --- | --- | --- |
+| Gate camera off, everything at maximum | 88 | 98 | 100 | 100 | 100 | 100 |
+| Gate camera and radio beacons off, 3x noise | 53 | 78 | 87 | 95 | 98 | 98 |
+| Raw GPS, no filter | 0 | 0 | 0 | 0 | 0 | 0 |
 
-A new path helps most when wind and pace cause the failure. It helps less when the drone doesn't know where it is, and it saved none of 100 races flown on raw GPS.
+A retry repeats the same seed, so most of this gain is the drone learning that one race. To see what carries over, it learned on seeds 1 to 30 of each fixed course and then flew 120 races it had never seen (seeds 701 to 740), one try each. With everything at maximum and the camera off, clean races rose from 104 to 113, and races took 4 to 6% longer. With the camera and beacons off they stayed at 61, because drift differs in every race. Raw GPS errors are different on every try, so there is nothing steady to learn.
 
 The gate camera and the beacons back each other up. With both off, nothing corrects slow GPS drift, so with poor sensors the error approaches the size of the gate opening. Steering on raw GPS, or on the motion sensor alone, loses nearly every race.
 
