@@ -76,7 +76,7 @@ ol{list-style:none;margin:18px 0 0;padding:0;display:grid;gap:18px 28px;grid-tem
  <div id="vwrap" hidden><table><thead><tr><th>Steering by</th><th>Clean races</th><th>Gates passed</th><th>Typical position error</th><th>Median time</th></tr></thead><tbody id="vrows"></tbody></table></div></section>
 <section class="wrap"><h2>How it flies itself</h2><ol>
  <li><h3>Sense</h3><p>The motion sensor reports 250 times a second, the gate camera 31, the barometer and compass 25, each radio beacon 21, and GPS 10. All have noise, and most have an offset.</p></li>
- <li><h3>Estimate</h3><p>A 19-state extended Kalman filter tracks position, velocity, attitude and the sensors' own drift. It rejects readings that don't fit. Four other filters can take its place.</p></li>
+ <li><h3>Estimate</h3><p>A 19-state extended Kalman filter tracks position, velocity, attitude and the sensors' own drift. It rejects readings that don't fit. Seven others can take its place.</p></li>
  <li><h3>Plan</h3><p>A minimum-snap racing line runs through every gate centre. Its timing is optimised within thrust, speed and turn-rate limits.</p></li>
  <li><h3>Control</h3><p>A geometric controller tilts the thrust to follow the line. It works out the wind from the drag it feels and leans against it.</p></li>
  <li><h3>Learn</h3><p>After a failed race it works out which gate went wrong and why. It then aims off to cancel the miss, or slows down where the wind pushed it, and flies again.</p></li>

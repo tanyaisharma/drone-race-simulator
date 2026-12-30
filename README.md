@@ -20,7 +20,7 @@ Run the tests (Node if installed, otherwise the JavaScript engine built into mac
 | --- | --- |
 | `sim/vehicle.js` | Truth: rigid body with RK4 at 500 Hz, motor lag and mismatch, drag, wind, gusts, sensor models |
 | `sim/ekf.js` | 19-state error-state Kalman filter, 250 Hz prediction, chi-square outlier rejection |
-| `sim/filters.js` | Four other filters that can take the Kalman filter's place |
+| `sim/filters.js` | Seven other filters that can take the Kalman filter's place |
 | `sim/guidance.js` | Courses and the minimum-snap racing line, with optimised segment times |
 | `sim/control.js` | Geometric attitude controller, wind estimate from drag, motor mixer |
 | `sim/race.js` | Clock, sensor scheduling, gate referee, logging |
@@ -34,6 +34,9 @@ Run the tests (Node if installed, otherwise the JavaScript engine built into mac
 **Other filters.** All read the same sensors and can be swapped in flight.
 
 - *Unscented Kalman*: the same states, but sends 38 sample points through the real equations instead of using derivatives.
+- *Invariant Kalman*: treats attitude, velocity and position error as one move in 3D space (the Lie group SE2(3)), so its equations depend far less on where the estimate is.
+- *Ensemble Kalman*: flies 100 copies of the drone with made-up noise, and uses how far they disagree as its uncertainty.
+- *LQG*: the extended Kalman filter plus its own steering. A linear quadratic regulator works out the controller's gains from what each error and each effort costs.
 - *Robust Kalman*: the same as the Kalman filter, but trusts a reading less the worse it fits, where the original throws it away.
 - *Complementary*: follows the motion sensor and moves a fixed share of the way toward every other reading. It keeps no measure of its own uncertainty.
 - *Particle*: 1000 weighted guesses at position, velocity and acceleration error. Attitude comes from a complementary filter.
@@ -89,14 +92,20 @@ Press "Compare the filters" in the page, or use Node with any settings from `G.d
 
 Clean races out of 100, and filter position error, on the same courses and seeds as above:
 
-| Case | Kalman | Unscented | Robust | Complementary | Particle |
-| --- | --- | --- | --- | --- | --- |
-| Default settings | 100, 4 cm | 100, 4 cm | 100, 4 cm | 100, 16 cm | 100, 6 cm |
-| Noise, pace, wind and gusts all at maximum | 96, 19 cm | 96, 19 cm | 94, 19 cm | 62, 34 cm | 80, 32 cm |
-| Gate camera off, 5x noise | 96, 28 cm | 97, 28 cm | 97, 28 cm | 79, 38 cm | 92, 33 cm |
-| Sensors 3x worse than the filter is told | 68, 36 cm | 68, 36 cm | 100, 19 cm | 98, 26 cm | 9, 131 cm |
+| Filter | Default settings | Noise, pace, wind and gusts all at maximum | Gate camera off, 5x noise | Sensors 3x worse than the filter is told |
+| --- | --- | --- | --- | --- |
+| Extended Kalman | 100, 4 cm | 96, 19 cm | 96, 28 cm | 68, 36 cm |
+| Unscented Kalman | 100, 4 cm | 96, 19 cm | 97, 28 cm | 68, 36 cm |
+| Invariant Kalman | 100, 4 cm | 95, 19 cm | 96, 28 cm | 64, 41 cm |
+| Ensemble Kalman | 100, 4 cm | 95, 21 cm | 92, 30 cm | 61, 59 cm |
+| LQG | 100, 4 cm | 92, 19 cm | 96, 28 cm | 72, 35 cm |
+| Robust Kalman | 100, 4 cm | 94, 19 cm | 97, 28 cm | 100, 19 cm |
+| Complementary | 100, 16 cm | 62, 34 cm | 79, 38 cm | 98, 26 cm |
+| Particle | 100, 6 cm | 80, 32 cm | 92, 33 cm | 9, 131 cm |
 
-While the filter knows how noisy its sensors are, the three Kalman filters are level and ahead of the rest. When the sensors are worse than it was told, the ordinary ones reject good readings as outliers and drift, and the robust one keeps flying.
+While the filter knows how noisy its sensors are, all the Kalman variants are close, and ahead of the complementary and particle filters. When the sensors are worse than it was told, most of them reject good readings as outliers and drift, and the robust one keeps flying.
+
+LQG estimates position as the extended filter does. What changes is the flying: it holds the line to 5.8 cm instead of 6.8 cm at default settings, but turns harder, and loses a few more races with everything at maximum. The invariant filter's strength is recovering from a badly wrong starting attitude, which these races never have, because the drone starts from a surveyed pad.
 
 ## Simplifications
 

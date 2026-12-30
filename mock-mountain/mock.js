@@ -59,7 +59,7 @@ const harmed = d => { const out = [], N = G.Hull.names, snap = N.filter((_, i) =
   if (d.frame >= 1) out.push('broken frame'); else if (d.frame > 0.15) out.push('cracked frame'); if (dead.length) out.push(`${list(dead)} motor${dead.length > 1 ? 's' : ''} dead`); if (snap.length) out.push(`${list(snap)} blades snapped`); if (worn.length) out.push(worn.length > 2 ? `${worn.length} rotors worn, the weakest at ${(100 * Math.min(...worn.map(x => x[1]))).toFixed(0)}% lift` : worn.map(([n, l]) => `${n} rotor at ${(100 * l).toFixed(0)}% lift`).join(', ')); if (!d.lens) out.push('gap camera broken'); if (d.scratches) out.push(d.scratches >= 24 ? 'scratched all over' : many(d.scratches, 'scratch')); return out; };
 let hurtKey = '';
 const hurt = () => {
-  const h = race.hull, on = h && h.hits.length > 0; $('hurt').hidden = !on; if (!on) { hurtKey = ''; return; } const d = h.state(), key = JSON.stringify([d.lift.map(x => x.toFixed(2)), d.motor, d.lens, d.frame.toFixed(1), d.scratches, h.phase]); if (key === hurtKey) return; hurtKey = key;
+  const h = race.hull, on = h && h.hits.length > 0; $('hurt').hidden = !on; if (!on) { hurtKey = ''; return; } const d = h.state(), key = JSON.stringify([d.lift.map(x => x.toFixed(2)), d.motor, d.lens, d.frame.toFixed(1), d.scratches, h.phase, race.done]); if (key === hurtKey) return; hurtKey = key;
   const [box, txt] = $('hurt').children, L = d.lift, low = Math.min(...L), at = (x, y) => `${(-260 * y).toFixed(1)} ${(-260 * x).toFixed(1)}`, V = G.vehicle;
   box.innerHTML = L.map((l, i) => { const [x, y] = at(V.mx[i] * 0.092, V.my[i] * 0.092).split(' '); return `<path d="M0 0L${x} ${y}"/><circle class="r ${l < 0.1 ? 'x' : l < 0.995 ? 'w' : ''}" cx="${x}" cy="${y}" r="16"/>`; }).join('') + `<path class="f ${d.frame >= 1 ? 'x' : d.frame > 0.15 ? 'w' : ''}" d="M0 -31C8 -18 8 4 4 32L-4 32C-8 4 -8 -18 0 -31Z"/><circle class="eye ${d.lens ? '' : 'x'}" cx="0" cy="-26" r="2.6"/>` + h.marks.map(m => `<path class="m" d="M${at(m.a[0], m.a[1])}L${at(m.b[0], m.b[1])}"/>`).join('');
   txt.firstChild.textContent = { fall: 'Going down', rest: h.verdict?.ok ? 'It can take off again' : 'It can’t take off again', right: 'Rolling upright', climb: 'Climbing back' }[h.phase] || (race.done ? 'Damage' : d.flewOn ? 'Flying again' : low < 0.1 ? 'Losing control' : low < 0.75 ? 'Damaged, still flying' : 'Light damage');
@@ -118,7 +118,7 @@ const trials = () => {
   const go = () => { if (id !== job) return; const k = { ...c, seed: out.length + 1, rock: G.rock }; const from = known, all = learn ? G.attempts(k, known) : { runs: [new G.Race(k).run()], lessons: null }; known = G.carryOver(c, all.lessons); out.push({ c: k, r: all.runs[all.runs.length - 1], n: all.runs.length, from }); bars(); if (out.length < 40) setTimeout(go, 16); else { busy = false; $('t-run').textContent = 'Run again'; } }; setTimeout(go, 60);
 };
 // Every filter flies the same races. One column is one race, so a column shows which filters that weather beat.
-const RACES = 20; let duel = null;
+const RACES = 15; let duel = null;
 const versus = () => {
   const { rows, cells, n } = duel, top = Math.max(0.01, ...Object.values(cells).flat().filter(through).map(r => r.est)), F = rows().filter(r => G.filters[r.nav] && r.races), done = n === duel.queue.length;
   const best = F.sort((a, b) => b.clean - a.clean || a.err - b.err)[0], tied = F.filter(r => r.clean === best.clean), names = tied.map(r => called[r.nav].toLowerCase());

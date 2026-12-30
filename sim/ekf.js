@@ -67,10 +67,12 @@ class EKF {
     const dx = K.map(r => { let s = 0; for (let a = 0; a < m; a++) s += r[a] * y[a]; return s; });
     for (let i = 0; i < N; i++) for (let j = i; j < N; j++) { let s = 0; for (let a = 0; a < m; a++) s += K[i][a] * PH[j][a]; P[i * N + j] = P[j * N + i] = P[i * N + j] - s; }
     for (let i = 0; i < N; i++) if (P[i * (N + 1)] < 1e-12) P[i * (N + 1)] = 1e-12;
+    this.correct(dx); return true;
+  }
+  correct(dx) { // apply an estimated error to the state
     const g = i => [dx[i], dx[i + 1], dx[i + 2]];
     this.p = add(this.p, g(0)); this.v = add(this.v, g(3)); this.q = qnorm(qmul(this.q, qexp(g(6))));
     this.ba = add(this.ba, g(9)); this.bg = add(this.bg, g(12)); this.bb += dx[15]; this.gb = add(this.gb, g(16));
-    return true;
   }
   onPad(pad) { // sitting still on a surveyed pad: position and velocity are known, so drift can be learned
     const H = [0, 1, 2, 3, 4, 5].map(i => [[i, 1]]), y = [...sub(pad, this.p), ...mul(this.v, -1)];

@@ -110,7 +110,7 @@ class Hull {
       const to = this.pose, u = this.phase === 'right' ? clamp(dt / 1.1, 0, 1) : 0, w = this.phase === 'right' ? mul(this.turn, 1 / 1.1) : [0, 0, 0];
       this.push(q, mul(q.v, -1)); q.p = [to.p[0], to.p[1], to.p[2] + 0.22 * u * u * (3 - 2 * u)]; q.q = qmul(to.q, qexp(mul(this.turn || [0, 0, 0], u))); q.w = w;
       if (this.phase === 'rest' && dt > 1.6) this.race.finish !== null ? this.race.end(this.race.results.every(x => x.ok) ? 'scraped' : 'missed', 'fell after the last gate') : this.verdict.ok ? this.rise(q, t) : this.race.end('crash', this.story());
-      else if (this.phase === 'right' && dt >= 1.1) { this.race.ctl = new G.Controller(); this.go('climb', t); this.path = null; }
+      else if (this.phase === 'right' && dt >= 1.1) { const K = this.race.ctl.K; this.race.ctl = new G.Controller(); this.race.ctl.K = K; this.go('climb', t); this.path = null; }
       return;
     }
     this.contact(q, t);

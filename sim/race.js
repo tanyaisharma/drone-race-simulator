@@ -18,8 +18,7 @@ class Race {
     this.sensors = new G.Sensors({ ...c, noise: c.noise * c.surprise }, new Rng(c.seed * 7 + 3));
     this.hull = c.rock && G.Hull ? new G.Hull(this, c.rock(this)) : null; // only when there is something solid to hit
     if (this.hull) this.plain = G.plan(this.course, c.laps, c.pace, key);
-    this.useFilter(c.nav);
-    this.ctl = new G.Controller();
+    this.ctl = new G.Controller(); this.useFilter(c.nav);
     this.k = 0; this.t = 0; this.s = 0; this.rate = 1; this.next = 0; this.total = c.laps * this.course.gates.length;
     this.results = []; this.lapTimes = []; this.done = false; this.outcome = null; this.finish = null;
     this.lastGps = null; this.seen = []; this.log = [];
@@ -27,6 +26,7 @@ class Race {
     this.ref = this.traj.at(0); this.est = this.estimate();
   }
   useFilter(nav) { // raw GPS and perfect knowledge leave the current filter running beside them
+    this.ctl.K = G.filters[nav]?.gains?.() || G.gains;
     const kind = G.filters[nav] ? nav : this.kind || 'ekf'; if (kind === this.kind) return;
     this.ekf = G.startFilter(kind, this.course.start, this.course.yaw, this.cfg.noise, this.ekf); this.kind = kind;
   }
