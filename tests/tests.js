@@ -1,7 +1,7 @@
 // Runs under Node, or under the JavaScriptCore shell that ships with macOS. See run.sh.
 const isNode = typeof process !== 'undefined' && !!process.versions?.node;
 const args = isNode ? process.argv.slice(2) : [...arguments], say = isNode ? console.log : print;
-for (const f of ['math', 'vehicle', 'ekf', 'guidance', 'control', 'race']) {
+for (const f of ['math', 'vehicle', 'ekf', 'filters', 'guidance', 'control', 'race', 'compare']) {
   if (isNode) (0, eval)(require('fs').readFileSync(__dirname + '/../sim/' + f + '.js', 'utf8')); else load('sim/' + f + '.js');
 }
 const G = globalThis.GNC, { sub, norm, dot, rotm, rmul, rtmul, qexp, qmul } = G.m;
@@ -57,6 +57,33 @@ const unit = () => {
   const p = new G.Race({ ...still, nav: 'truth' }).run(); check('perfect sensors, no wind: clean', p.outcome === 'clean' && p.trk < 0.15, `tracking ${p.trk.toFixed(3)} m`);
 };
 
+// The filters that can stand in for the EKF.
+const filters = () => {
+  const kinds = Object.keys(G.filters), P0 = f => [...f.P], gap = (a, b) => Math.max(...a.map((x, i) => Math.abs(x - b[i])));
+  // With tiny errors every equation is close to a straight line, and there the unscented filter must agree with the EKF.
+  const twin = ['ekf', 'ukf'].map(k => { const f = G.startFilter(k, [1, 2, 3], 0.4, 1); for (let i = 0; i < f.P.length; i++) f.P[i] *= 1e-6; f.v = [3, -2, 1]; for (let i = 0; i < 50; i++) f.predict({ a: [1, -0.5, 10], w: [0.5, -1, 0.3] }, 0.004); return f; });
+  check('unscented prediction matches the EKF for small errors', gap(twin[0].p, twin[1].p) < 1e-4 && gap(P0(twin[0]), P0(twin[1])) < 1e-6);
+  const gate = [6, 4, 3.5], see = f => rtmul(rotm(f.q), sub(gate, f.p)).map((x, i) => x + [0.02, -0.03, 0.01][i]);
+  for (const f of twin) { f.camera(see(twin[0]), gate, 0); f.radio(norm(sub(f.p, G.beacons[1])) + 0.05, 1, 0); f.mag(rtmul(rotm(f.q), G.magField), 0); }
+  check('unscented camera, beacon and compass updates match the EKF', gap(twin[0].p, twin[1].p) < 1e-4 && gap(twin[0].q, twin[1].q) < 1e-4);
+  const rob = ['ekf', 'robust'].map(k => G.startFilter(k, [0, 0, 5], 0, 1)); for (const f of rob) f.baro(5.1, 0);
+  check('robust filter treats a normal reading like the EKF', rob[0].p[2] === rob[1].p[2]); const z = rob[1].p[2];
+  for (const f of rob) f.baro(15, 0); check('robust filter bends a little toward a wild reading', rob[1].p[2] > z && rob[1].p[2] - z < 0.1, `moved ${((rob[1].p[2] - z) * 100).toFixed(1)} cm of 10 m`);
+  for (const nav of kinds) {
+    const a = new G.Race({ seed: 3, nav }).run(), b = new G.Race({ seed: 3, nav }).run(); check(`${nav}: same seed gives the same race`, JSON.stringify(a) === JSON.stringify(b));
+    const r = new G.Race({ seed: 5, noise: 2, nav }); while (r.t < G.HOLD) r.step(); check(`${nav}: stays put on the pad`, norm(sub(r.ekf.p, r.quad.p)) < 0.05);
+  }
+  let jump = 0; const swap = new G.Race({ seed: 5 }), order = [...kinds, 'raw', ...kinds.slice().reverse()]; while (swap.t < G.HOLD + 3) swap.step();
+  for (const nav of order) { const p = swap.ekf.p; swap.cfg.nav = nav; swap.step(); jump = Math.max(jump, norm(sub(swap.ekf.p, p))); for (let i = 0; i < (nav === 'raw' ? 20 : 500); i++) swap.step(); }
+  swap.run(); check('filters can be swapped in flight', swap.outcome === 'clean' && jump < 0.4, `${swap.outcome}, largest jump ${(jump * 100).toFixed(0)} cm`);
+  const c = G.comparison({ laps: 1 }, [1, 2], ['ekf', 'comp']); c.queue.forEach(c.fly); check('comparison flies every filter on every seed', c.table().every(r => r.races === 2 && r.clean === 2));
+};
+const filterRaces = () => {
+  mc('unscented', { nav: 'ukf' }, o => o.clean >= 0.95 && o.nees > 2 && o.nees < 4.2);
+  mc('robust', { nav: 'robust' }, o => o.clean >= 0.95 && o.nees > 2 && o.nees < 4.2);
+  mc('complementary', { nav: 'comp' }, o => o.clean >= 0.9);
+};
+
 // Regressions for crashes seen with the sliders turned up.
 const regress = () => {
   let worst = 0; for (let s = 101; s < 121; s++) { const r = new G.Race({ seed: s, noise: 5 }); while (r.t < G.HOLD) r.step(); worst = Math.max(worst, norm(sub(r.ekf.p, r.quad.p))); }
@@ -94,6 +121,11 @@ const suites = {
   windy: () => { for (const c of all) mc(`wind 16, gusts 14, ${c}`, { course: c, wind: 16, gust: 14 }, o => o.clean >= 0.95 && o.nees < 4.5); },
   max1: () => { for (const c of ['paddock', 'slalom']) mc(`everything at max, ${c}`, { course: c, ...max }, o => o.clean >= 0.85); },
   max2: () => { for (const c of ['tower', 'random']) mc(`everything at max, ${c}`, { course: c, ...max }, o => o.clean >= 0.85); },
+  filters, filterRaces,
+  particle: () => mc('particle', { nav: 'particle' }, o => o.clean >= 0.9),
+  surprise: () => { // sensors three times worse than the filter was told
+    mc('surprise 3x, EKF', { surprise: 3 }, o => o.est < 1); mc('surprise 3x, robust', { surprise: 3, nav: 'robust' }, o => o.clean >= 0.9); mc('surprise 3x, complementary', { surprise: 3, nav: 'comp' }, o => o.clean >= 0.9);
+  },
   courses: () => { for (const c of ['paddock', 'slalom']) mc(c, { course: c }, o => o.clean >= 0.95 && o.nees > 2 && o.nees < 4.2); },
   courses2: () => { for (const c of ['tower', 'random']) mc(c, { course: c }, o => o.clean >= 0.95 && o.nees > 2 && o.nees < 4.2); },
   stress: () => {

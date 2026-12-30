@@ -7,13 +7,14 @@ const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const cfg = { ...G.defaults };
 const presets = {
   'Race day': {}, 'Storm': { wind: 14, gust: 12 }, 'Noisy, no camera': { camera: false, noise: 3 },
-  'Raw GPS': { nav: 'raw' }, 'Flat out': { pace: 2.2, wind: 8 },
+  'Raw GPS': { nav: 'raw' }, 'Flat out': { pace: 2.2, wind: 8 }, 'Bad sensors': { surprise: 4 },
 };
 const live = new Set(['wind', 'gust', 'nav', 'gps', 'camera', 'baro', 'mag', 'radio']);
-const units = { pace: x => x.toFixed(1) + '×', wind: x => x + ' m/s', gust: x => x + ' m/s', noise: x => x + '×' };
+const units = { pace: x => x.toFixed(1) + '×', wind: x => x + ' m/s', gust: x => x + ' m/s', noise: x => x + '×', surprise: x => x === 1 ? 'no' : x + '×' };
 $('course').innerHTML = Object.entries(G.courseNames).map(([k, v]) => `<option value="${k}">${v}</option>`).join('');
+$('nav').innerHTML = Object.entries(G.steering).map(([k, v]) => `<option value="${k}">${v}</option>`).join('');
 $('presets').innerHTML = Object.keys(presets).map(k => `<button type="button" data-p="${k}">${k}</button>`).join('');
-const keys = ['course', 'laps', 'pace', 'wind', 'gust', 'noise', 'nav', 'gps', 'camera', 'baro', 'mag', 'radio', 'seed'];
+const keys = ['course', 'laps', 'pace', 'wind', 'gust', 'noise', 'surprise', 'nav', 'gps', 'camera', 'baro', 'mag', 'radio', 'seed'];
 const show = () => {
   for (const k of keys) { const e = $(k); if (e.type === 'checkbox') e.checked = cfg[k]; else e.value = cfg[k]; if (units[k]) $('o-' + k).textContent = units[k](cfg[k]); }
   for (const b of $('presets').children) { const want = { ...G.defaults, ...presets[b.dataset.p] }; b.setAttribute('aria-pressed', keys.every(k => k === 'seed' || k === 'course' || k === 'laps' || want[k] === cfg[k])); }
@@ -225,6 +226,23 @@ $('run').onclick = () => {
     if (out.length < 40) setTimeout(go, 0); else $('run').textContent = 'Run 40 races again';
   };
   go();
+};
+
+// ---------- filter comparison ----------
+let bout = 0;
+$('versus').onclick = () => {
+  const id = ++bout, c = { ...cfg }, N = 20, cmp = G.comparison(c, Array.from({ length: N }, (_, i) => i + 1)); let i = 0;
+  $('versus').textContent = 'Start over'; $('vwrap').hidden = false;
+  const draw = () => {
+    $('vrows').innerHTML = cmp.table().map(r => `<tr><td><button type="button" data-nav="${r.nav}">${r.name}</button></td><td><i style="--n:${r.races ? 100 * r.clean / r.races : 0}%"></i>${r.clean} of ${r.races}</td><td>${r.gates === null ? '–' : (100 * r.gates).toFixed(0) + '%'}</td><td>${r.err === null ? '–' : (100 * r.err).toFixed(0) + ' cm'}</td><td>${r.time === null ? '–' : r.time.toFixed(2) + ' s'}</td></tr>`).join('');
+    $('vsum').textContent = i < cmp.queue.length ? `Race ${Math.floor(i / Object.keys(G.steering).length) + 1} of ${N}` : 'Done. A race is clean when the drone passes every gate without a crash.';
+  };
+  const go = () => {
+    if (id !== bout) return; cmp.fly(cmp.queue[i++]); if (i % Object.keys(G.steering).length === 0) draw();
+    if (i < cmp.queue.length) setTimeout(go, 0); else $('versus').textContent = 'Compare again';
+  };
+  $('vrows').onclick = e => { const nav = e.target.dataset.nav; if (nav) { Object.assign(cfg, c, { nav }); restart(); setPlay(true); $('app').scrollIntoView({ behavior: calm ? 'auto' : 'smooth' }); } };
+  draw(); setTimeout(go, 0);
 };
 
 const boot = d => {
