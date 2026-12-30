@@ -58,7 +58,7 @@ G.attempts = (cfg, lessons = null, tries = L.tries) => {
   const runs = [];
   for (let i = 0; i < tries; i++) {
     const race = new G.Race({ ...cfg, lessons }), r = race.run(); runs.push({ ...r, lessons });
-    if (r.outcome === 'clean' || r.outcome === 'scraped') break;
+    if (r.outcome === 'clean' || r.outcome === 'scraped' || r.outcome === 'grounded') break; // grounded: it never flew, so there is nothing to learn
     lessons = G.learn(race, lessons); runs[i].note = lessons.note;
   }
   return { runs, lessons };

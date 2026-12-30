@@ -82,7 +82,7 @@ Learning from failure, on the same 100 races, by number of tries:
 
 A retry repeats the same seed, so most of this gain is the drone learning that one race. To see what carries over, it learned on seeds 1 to 30 of each fixed course and then flew 120 races it had never seen (seeds 701 to 740), one try each. With everything at maximum and the camera off, clean races rose from 104 to 113, and races took 4 to 6% longer. With the camera and beacons off they stayed at 61, because drift differs in every race. Raw GPS errors are different on every try, so there is nothing steady to learn.
 
-The gate camera and the beacons back each other up. With both off, nothing corrects slow GPS drift, so with poor sensors the error approaches the size of the gate opening. Steering on raw GPS, or on the motion sensor alone, loses nearly every race.
+The gate camera and the beacons back each other up. With both off, nothing corrects slow GPS drift, so with poor sensors the error approaches the size of the gate opening. Steering on raw GPS, or on the motion sensor alone, loses nearly every race. Raw GPS mode with GPS switched off has no fix to steer by, so the drone stays on its pad.
 
 ## Comparing filters
 
