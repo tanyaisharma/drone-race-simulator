@@ -2,7 +2,7 @@
 # Runs every suite side by side. Uses Node if present, otherwise the JavaScript engine built into macOS.
 cd "$(dirname "$0")/.." || exit 1
 JSC=/System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc
-SUITES="unit courses courses2 stress ablation noisy fast fastRandom noCamera noCameraMax1 noCameraMax2 windy max1 max2"
+SUITES="unit filters filterRaces particle surprise courses courses2 stress ablation noisy fast fastRandom noCamera noCameraMax1 noCameraMax2 windy max1 max2"
 run() { if command -v node >/dev/null 2>&1; then node tests/tests.js "$1"; else "$JSC" tests/tests.js -- "$1"; fi; }
 out=$(mktemp -d); pids=""; fail=0
 n=0

@@ -20,12 +20,21 @@ Run the tests (Node if installed, otherwise the JavaScript engine built into mac
 | --- | --- |
 | `sim/vehicle.js` | Truth: rigid body with RK4 at 500 Hz, motor lag and mismatch, drag, wind, gusts, sensor models |
 | `sim/ekf.js` | 19-state error-state Kalman filter, 250 Hz prediction, chi-square outlier rejection |
+| `sim/filters.js` | Four other filters that can take the Kalman filter's place |
 | `sim/guidance.js` | Courses and the minimum-snap racing line, with optimised segment times |
 | `sim/control.js` | Geometric attitude controller, wind estimate from drag, motor mixer |
 | `sim/race.js` | Clock, sensor scheduling, gate referee, logging |
-| `viewer.js`, `index.html` | 3D view, controls, charts, 40-race batch |
+| `sim/compare.js` | Flies every filter through the same races and tabulates the results |
+| `viewer.js`, `index.html` | 3D view, controls, charts, 40-race batch, filter comparison |
 
 **Estimation.** While the drone waits on its pad, the known position and zero speed hold the estimate still. The filter tracks position, velocity, attitude, accelerometer and gyro bias, barometer bias and slow GPS drift. The gate camera measures the vector to a gate at a known position, which corrects position and attitude and exposes the GPS drift. Four radio beacons (ultra-wideband style) at surveyed positions give distances with noise, dropouts and false echoes. Each beacon's fixed offset is measured on the pad before launch.
+
+**Other filters.** All read the same sensors and can be swapped in flight.
+
+- *Unscented Kalman*: the same states, but sends 38 sample points through the real equations instead of using derivatives.
+- *Robust Kalman*: the same as the Kalman filter, but trusts a reading less the worse it fits, where the original throws it away.
+- *Complementary*: follows the motion sensor and moves a fixed share of the way toward every other reading. It keeps no measure of its own uncertainty.
+- *Particle*: 1000 weighted guesses at position, velocity and acceleration error. Attitude comes from a complementary filter.
 
 **Guidance.** Segments are 7th-order polynomials, continuous through the 6th derivative. A coordinate search shortens the segment times; a uniform slow-down then enforces thrust, speed and body-rate limits, including the thrust needed to beat drag, with some kept in reserve for corrections. If the drone falls behind, the plan waits for it.
 
@@ -46,9 +55,26 @@ Clean races out of 100: 25 on each course, 2 laps, seeds 701 to 725, none of whi
 
 The gate camera and the beacons back each other up. With both off, nothing corrects slow GPS drift, so with poor sensors the error approaches the size of the gate opening. Steering on raw GPS, or on the motion sensor alone, loses nearly every race.
 
+## Comparing filters
+
+Press "Compare the filters" in the page, or use Node with any settings from `G.defaults`:
+
+    node tests/compare.js 25 noise=5 camera=false
+
+Clean races out of 100, and filter position error, on the same courses and seeds as above:
+
+| Case | Kalman | Unscented | Robust | Complementary | Particle |
+| --- | --- | --- | --- | --- | --- |
+| Default settings | 100, 4 cm | 100, 4 cm | 100, 4 cm | 100, 16 cm | 100, 6 cm |
+| Noise, pace, wind and gusts all at maximum | 96, 19 cm | 96, 19 cm | 94, 19 cm | 62, 34 cm | 80, 32 cm |
+| Gate camera off, 5x noise | 96, 28 cm | 97, 28 cm | 97, 28 cm | 79, 38 cm | 92, 33 cm |
+| Sensors 3x worse than the filter is told | 68, 36 cm | 68, 36 cm | 100, 19 cm | 98, 26 cm | 9, 131 cm |
+
+While the filter knows how noisy its sensors are, the three Kalman filters are level and ahead of the rest. When the sensors are worse than it was told, the ordinary ones reject good readings as outliers and drift, and the robust one keeps flying.
+
 ## Simplifications
 
 - Gate and beacon positions are known, and so is which gate the camera sees; there is no image processing.
-- Sensors have no delay, and the filter is told the correct noise levels.
+- Sensors have no delay, and the filter is told the correct noise levels unless "Sensors worse than expected" is raised.
 - Drag is the same in every direction. There is no ground effect, propeller wash or battery sag.
 - The drone is drawn at twice its real size. Gate contact uses the real 15 cm radius.
