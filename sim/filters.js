@@ -296,13 +296,28 @@ class Particle {
   nees(truth) { const e = sub(truth, this.p), x = G.m.solve(this.cov(), e.map(v => [v])); return e[0] * x[0][0] + e[1] * x[1][0] + e[2] * x[2][0]; }
 }
 
+// What a reading taken `age` seconds ago would say now, going by how the filter thinks the drone has moved since.
+G.catchUp = (f, past, age, name, z, x) => {
+  let q = f.q, v = f.v, p = f.p, left = age;
+  for (let i = past.length - 1; i >= 0 && left > 1e-9; left -= past[i--].dt) { // the motion, run backwards
+    const { a, w, dt } = past[i]; q = qnorm(qmul(q, qexp(mul(sub(w, f.bg), -dt))));
+    const acc = rmul(rotm(q), sub(a, f.ba)); acc[2] -= G.g; v = sub(v, mul(acc, dt)); p = p.map((s, j) => s - v[j] * dt - acc[j] * dt * dt / 2);
+  }
+  const dp = sub(f.p, p), turn = y => rtmul(rotm(f.q), y);
+  if (name === 'gps') return { p: add(z.p, dp), v: add(z.v, sub(f.v, v)) };
+  if (name === 'baro') return z + dp[2];
+  if (name === 'radio') return z + norm(sub(f.p, G.beacons[x])) - norm(sub(p, G.beacons[x]));
+  if (name === 'mag') return turn(rmul(rotm(q), z));
+  return turn(sub(rmul(rotm(q), z), dp)); // camera: the way to the gate
+};
+// late: the filter takes the age of each reading and looks back in time itself
 G.filters = {
-  ekf: { name: 'Extended Kalman filter', make: G.EKF },
+  ekf: { name: 'Extended Kalman filter', make: G.EKF, late: true },
   ukf: { name: 'Unscented Kalman filter', make: UKF },
   invariant: { name: 'Invariant Kalman filter', make: InvariantEKF },
   enkf: { name: 'Ensemble Kalman filter', make: EnKF },
-  lqg: { name: 'LQG, with optimal control', make: G.EKF, gains: () => G.lqr() }, // see control.js
-  robust: { name: 'Robust Kalman filter', make: RobustEKF },
+  lqg: { name: 'LQG, with optimal control', make: G.EKF, late: true, gains: () => G.lqr() }, // see control.js
+  robust: { name: 'Robust Kalman filter', make: RobustEKF, late: true },
   comp: { name: 'Complementary filter', make: Complementary },
   particle: { name: 'Particle filter', make: Particle },
 };

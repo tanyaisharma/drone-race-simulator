@@ -18,8 +18,8 @@ Run the tests (Node if installed, otherwise the JavaScript engine built into mac
 
 | File | Role |
 | --- | --- |
-| `sim/vehicle.js` | Truth: rigid body with RK4 at 500 Hz, motor lag and mismatch, drag, wind, gusts, sensor models |
-| `sim/ekf.js` | 19-state error-state Kalman filter, 250 Hz prediction, chi-square outlier rejection |
+| `sim/vehicle.js` | Truth: rigid body with RK4 at 500 Hz, motor lag and mismatch, drag, wind, gusts, sensor models and their delays |
+| `sim/ekf.js` | 19-state error-state Kalman filter, 250 Hz prediction, chi-square outlier rejection, late readings matched to past states |
 | `sim/filters.js` | Seven other filters that can take the Kalman filter's place |
 | `sim/guidance.js` | Courses and the minimum-snap racing line, with optimised segment times |
 | `sim/control.js` | Geometric attitude controller, wind estimate from drag, motor mixer |
@@ -40,6 +40,8 @@ Run the tests (Node if installed, otherwise the JavaScript engine built into mac
 - *Robust Kalman*: the same as the Kalman filter, but trusts a reading less the worse it fits, where the original throws it away.
 - *Complementary*: follows the motion sensor and moves a fixed share of the way toward every other reading. It keeps no measure of its own uncertainty.
 - *Particle*: 1000 weighted guesses at position, velocity and acceleration error. Attitude comes from a complementary filter.
+
+**Sensor delay.** Off by default. The `delay` setting (a slider in the viewer) scales how late each reading reaches the filter. The filter knows when each reading was taken: it runs its motion back to that moment, compares there, and corrects the present. Set `allowDelay: false` to make it treat every reading as current. The motion sensor's own delay is not corrected, so the estimate trails the drone by that much.
 
 **Guidance.** Segments are 7th-order polynomials, continuous through the 6th derivative. A coordinate search shortens the segment times; a uniform slow-down then enforces thrust, speed and body-rate limits, including the thrust needed to beat drag, with some kept in reserve for corrections. If the drone falls behind, the plan waits for it.
 
@@ -107,9 +109,31 @@ While the filter knows how noisy its sensors are, all the Kalman variants are cl
 
 LQG estimates position as the extended filter does. What changes is the flying: it holds the line to 5.8 cm instead of 6.8 cm at default settings, but turns harder, and loses a few more races with everything at maximum. The invariant filter's strength is recovering from a badly wrong starting attitude, which these races never have, because the drone starts from a surveyed pad.
 
+### Sensor delay
+
+These delays, in `G.sensorDelay`, are **guesses**, not measurements of a real drone. GPS follows the default in the PX4 autopilot; the rest are round numbers. Arrivals wait for the next 4 ms flight software tick.
+
+| At 1x | Motion sensor | Compass | Radio beacons | Barometer | Gate camera | GPS |
+| --- | --- | --- | --- | --- | --- | --- |
+| Delay (guessed) | 4 ms | 10 ms | 15 ms | 20 ms | 40 ms | 110 ms |
+
+Clean races out of 100, same seeds and courses as above, with filter position error (RMS). "Maximum" is noise, pace, wind and gusts all at maximum.
+
+| Delay | Default, allowed for | Default, ignored | Maximum, allowed for | Maximum, ignored |
+| --- | --- | --- | --- | --- |
+| None | 100 (4 cm) | 100 (4 cm) | 96 (19 cm) | 96 (19 cm) |
+| 0.5x | not run | 100 (17 cm) | not run | 92 (30 cm) |
+| 1x | 100 (6 cm) | 94 (30 cm) | 93 (21 cm) | 73 (49 cm) |
+| 1.5x | not run | 19 (53 cm) | not run | 41 (66 cm) |
+| 2x | 100 (10 cm) | 3 (67 cm) | 92 (23 cm) | 13 (77 cm) |
+| 3x | 100 (14 cm) | 0 (diverges) | 92 (27 cm) | 0 (98 cm) |
+| 4x | 80 (19 cm) | not run | 7 (30 cm) | not run |
+
+A filter that ignores delay reports far more confidence than it has earned. When delay is allowed for, most of the added error is the uncorrected motion sensor delay, and at 4x (16 ms) the default-settings losses are all on the paddock course.
+
 ## Simplifications
 
 - Gate and beacon positions are known, and so is which gate the camera sees; there is no image processing.
-- Sensors have no delay, and the filter is told the correct noise levels unless "Sensors worse than expected" is raised.
+- Sensor delay is off by default. When on, it is fixed for each sensor, with no jitter, and its values are guesses. The filter is told the correct delays, and the correct noise levels unless "Sensors worse than expected" is raised.
 - Drag is the same in every direction. There is no ground effect, propeller wash or battery sag.
 - The drone is drawn at twice its real size. Gate contact uses the real 15 cm radius.

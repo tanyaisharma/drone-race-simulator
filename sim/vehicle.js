@@ -80,6 +80,25 @@ G.sensorSpec = {
   camLat: 0.012, camRange: 0.04, camFar: 28, camNear: 0.8, camHalfFov: 0.96, camTilt: 0.4, camMiss: 0.1, camOutlier: 0.015,
   radio: 0.12, radioBias: 0.1, radioMiss: 0.15, radioEcho: 0.03, // distance to a beacon (m); echoes always read long
 };
+// Seconds from a sensor taking a reading to the flight software getting it, at 1x delay.
+// GUESSES, not measurements of any real drone. GPS follows the default in the PX4 autopilot (110 ms); the rest are round
+// numbers for the kind of sensor. Replace them with bench measurements before trusting results that depend on them.
+G.sensorDelay = { imu: 0.004, mag: 0.01, radio: 0.015, baro: 0.02, camera: 0.04, gps: 0.11 };
+
+// Holds readings until they are due. Truth is sampled when a reading is taken, so a late reading describes the past.
+class DelayLine {
+  constructor(scale) { this.scale = scale; this.q = {}; }
+  // k: physics step now, dt: length of one; every: steps between flight software ticks (arrivals wait for the next tick)
+  send(name, k, dt, every, z) {
+    const wait = Math.ceil(G.sensorDelay[name] * this.scale / (dt * every) - 1e-9) * every;
+    (this.q[name] ||= []).push({ taken: k, due: k + wait, z });
+  }
+  receive(name, k) { // every reading that has arrived by step k, oldest first
+    const q = this.q[name] || [], out = []; while (q.length && q[0].due <= k) out.push(q.shift());
+    return out;
+  }
+}
+
 // Four ultra-wideband radio beacons on posts around the field, at surveyed positions.
 G.beacons = [[-38, -31, 4], [38, -31, 1.5], [38, 31, 4], [-38, 31, 1.5]];
 G.magField = unit([0.0, 0.5, -0.85]);
@@ -120,5 +139,5 @@ class Sensors {
     return out;
   }
 }
-Object.assign(G, { Quad, Wind, Sensors });
+Object.assign(G, { Quad, Wind, Sensors, DelayLine });
 })();

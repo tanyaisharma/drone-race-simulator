@@ -3,8 +3,9 @@
 const G = globalThis.GNC, { sub, dot, norm, clamp, Rng } = G.m;
 const DT = 0.002, HOLD = 2; // 500 Hz physics, 2 s on the pad before launch
 G.DT = DT;
-// surprise: how many times worse the sensors are than the filter is told
-G.defaults = { course: 'paddock', laps: 2, pace: 1, wind: 5, windDir: 0.7, gust: 4, noise: 1, surprise: 1, seed: 7, gps: true, camera: true, baro: true, mag: true, radio: true, nav: 'ekf' };
+// surprise: how many times worse the sensors are than the filter is told. delay scales G.sensorDelay; allowDelay lets the
+// filter use the time each reading was taken.
+G.defaults = { course: 'paddock', laps: 2, pace: 1, wind: 5, windDir: 0.7, gust: 4, noise: 1, surprise: 1, delay: 0, allowDelay: true, seed: 7, gps: true, camera: true, baro: true, mag: true, radio: true, nav: 'ekf' };
 
 class Race {
   constructor(cfg = {}) {
@@ -18,6 +19,7 @@ class Race {
     this.sensors = new G.Sensors({ ...c, noise: c.noise * c.surprise }, new Rng(c.seed * 7 + 3));
     this.hull = c.rock && G.Hull ? new G.Hull(this, c.rock(this)) : null; // only when there is something solid to hit
     if (this.hull) this.plain = G.plan(this.course, c.laps, c.pace, key);
+    this.line = new G.DelayLine(c.delay); this.imuTaken = 0; this.past = []; // past: the last second of motion readings
     this.ctl = new G.Controller(); this.useFilter(c.nav);
     this.k = 0; this.t = 0; this.s = 0; this.rate = 1; this.next = 0; this.total = c.laps * this.course.gates.length;
     this.results = []; this.lapTimes = []; this.done = false; this.outcome = null; this.finish = null;
@@ -28,7 +30,7 @@ class Race {
   useFilter(nav) { // raw GPS and perfect knowledge leave the current filter running beside them
     this.ctl.K = G.filters[nav]?.gains?.() || G.gains;
     const kind = G.filters[nav] ? nav : this.kind || 'ekf'; if (kind === this.kind) return;
-    this.ekf = G.startFilter(kind, this.course.start, this.course.yaw, this.cfg.noise, this.ekf); this.kind = kind;
+    this.ekf = G.startFilter(kind, this.course.start, this.course.yaw, this.cfg.noise, this.ekf); this.kind = kind; if (this.ekf.past) this.ekf.past = this.past.slice(); // a filter swapped in can look back too
   }
   estimate() {
     const e = this.ekf, q = this.quad, nav = this.cfg.nav;
@@ -52,24 +54,36 @@ class Race {
     const wind = this.windModel.step(DT, q.p, q.v);
     q.step(this.ctl.cmd, wind, DT); this.t += DT; const hull = this.hull; if (hull) { hull.step(q, this.t); if (this.done) return; }
     if (k % 2 === 0) { // 250 Hz flight software
-      const dt = 2 * DT, imu = hull ? hull.jolt(this.sensors.imu(q, dt)) : this.sensors.imu(q, dt); e.predict(imu, dt);
+      const dt = 2 * DT, line = this.line, send = (name, z) => line.send(name, k, DT, 2, z);
+      // Readings are taken now and used when they arrive, which with no delay is straight away.
+      send('imu', hull ? hull.jolt(this.sensors.imu(q, dt)) : this.sensors.imu(q, dt));
+      for (const m of line.receive('imu', k)) { e.predict(m.z, dt); this.past.push({ a: m.z.a, w: m.z.w, dt }); if (this.past.length > 250) this.past.shift(); this.imuTaken = m.taken; }
+      const age = m => c.allowDelay ? Math.max(0, this.imuTaken - m.taken) * DT : 0; // how far a reading lags the filter
+      // The Kalman filter looks back in time by itself. For the others, a late reading is brought up to date first.
+      const use = (name, m, z, ...rest) => { const a = age(m), own = G.filters[this.kind].late; return own ? e[name](z, ...rest, this.t, a) : e[name](a ? G.catchUp(e, this.past, a, name, z, rest[0]) : z, ...rest, this.t); };
       if (!flying && k % 20 === 4) e.onPad(this.course.start);
-      if (c.baro && k % 20 === 0) e.baro(this.sensors.baro(q), this.t);
-      if (c.mag && k % 20 === 10) e.mag(this.sensors.mag(q), this.t);
+      if (c.baro && k % 20 === 0) send('baro', this.sensors.baro(q));
+      for (const m of line.receive('baro', k)) use('baro', m, m.z);
+      if (c.mag && k % 20 === 10) send('mag', this.sensors.mag(q));
+      for (const m of line.receive('mag', k)) use('mag', m, m.z);
       if ((c.radio || !flying) && k % 6 === 0) { // each of the four beacons about 21 times a second
         const i = k / 6 % 4, z = this.sensors.radio(q, i);
-        if (z !== null) flying ? e.radio(z, i, this.t) : e.calibrate(z, i, this.course.start);
+        if (z !== null) send('radio', { z, i, flying });
       }
+      for (const m of line.receive('radio', k)) { const { z, i } = m.z; m.z.flying ? use('radio', m, z, i) : e.calibrate(z, i, this.course.start); }
       if (k % 50 === 0) {
         const z = this.sensors.gps(q, 50 * DT);
-        if (c.gps) { this.lastGps = z; e.gps(z, this.t); const d = norm(sub(z.p, q.p)); this.sum.gps += d * d; this.sum.ng++; }
+        if (c.gps) send('gps', z);
       }
+      for (const m of line.receive('gps', k)) { this.lastGps = m.z; use('gps', m, m.z); const d = norm(sub(m.z.p, q.p)); this.sum.gps += d * d; this.sum.ng++; }
       if (c.camera && k % 16 === 0 && !(hull && !hull.lens)) { // about 31 Hz, looking for the next two gates
+        const found = [];
+        for (let i = this.next; i < Math.min(this.next + 2, this.total); i++) { const g = this.gate(i), z = this.sensors.camera(q, g); if (z) found.push({ z, g, i }); }
+        send('camera', found);
+      }
+      for (const m of line.receive('camera', k)) {
         this.seen = [];
-        for (let i = this.next; i < Math.min(this.next + 2, this.total); i++) {
-          const g = this.gate(i), z = this.sensors.camera(q, g);
-          if (z && e.camera(z, g.p, this.t)) this.seen.push(i % this.course.gates.length);
-        }
+        for (const { z, g, i } of m.z) if (use('camera', m, z, g.p)) this.seen.push(i % this.course.gates.length);
       }
       const est = this.est = this.estimate();
       if (hull && hull.phase !== 'fly') { // fallen, or climbing back to its line: the race plan waits

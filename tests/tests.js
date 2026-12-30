@@ -148,6 +148,45 @@ const filterRaces = () => {
   mc('complementary', { nav: 'comp' }, o => o.clean >= 0.9);
 };
 
+// Filters that cannot look back get late readings brought up to date. With no errors, that must land on what a prompt reading says.
+const catchUp = () => {
+  const f = G.startFilter('ukf', [1, 2, 3], 0.4, 1), past = []; f.v = [6, -2, 1]; let then; const gate = [9, 4, 3];
+  const see = () => ({ gps: { p: f.p.slice(), v: f.v.slice() }, baro: f.p[2], radio: norm(sub(f.p, G.beacons[2])), mag: rtmul(rotm(f.q), G.magField), camera: rtmul(rotm(f.q), sub(gate, f.p)) });
+  for (let i = 0; i < 60; i++) { if (i === 35) then = see(); const imu = { a: [1, -0.5, 10], w: [0.5, -1, 0.3] }; f.predict(imu, 0.004); past.push({ ...imu, dt: 0.004 }); }
+  const now = see(), flat = x => [].concat(...(x.p ? [x.p, x.v] : [x])); let worst = 0; for (const k of Object.keys(now)) { const a = flat(G.catchUp(f, past, 0.1, k, then[k], 2)), b = flat(now[k]); worst = Math.max(worst, ...a.map((x, i) => Math.abs(x - b[i]))); }
+  check('late readings are brought up to date for the other filters', worst < 2e-3, `largest error ${(worst * 1000).toFixed(2)} mm`);
+};
+const lateRaces = () => { for (const nav of ['ukf', 'invariant', 'robust', 'lqg']) mc(`delay 1x, ${nav}`, { nav, delay: 1 }, o => o.clean >= 0.9); };
+const delays = () => {
+  const l = new G.DelayLine(1), got = []; // camera readings 40 ms late, on a 4 ms flight software tick
+  for (let k = 0; k < 60; k += 2) { if (k % 16 === 0) l.send('camera', k, G.DT, 2, k); for (const m of l.receive('camera', k)) got.push([m.z, m.taken, k]); }
+  check('readings arrive in order, 40 ms after they are taken', got.length === 3 && got.every(([z, taken, k], i) => z === 16 * i && taken === z && k === z + 20), JSON.stringify(got));
+  const now = new G.DelayLine(0); now.send('gps', 50, G.DT, 2, 1); check('zero delay delivers on the same tick', now.receive('gps', 50).length === 1);
+  const odd = new G.DelayLine(0.3); odd.send('camera', 0, G.DT, 2, 1); // 12 ms is exactly three ticks: rounding must not make it four
+  check('a delay of whole ticks is not rounded up', odd.receive('camera', 4).length === 0 && odd.receive('camera', 6).length === 1);
+
+  const race = new G.Race({ seed: 5 }), old = []; let gap = 0; const e = race.ekf, up = e.update; e.update = () => true; // predictions only
+  e.v = [3, -2, 1];
+  for (let i = 0; i < 100; i++) { e.predict({ a: [2 * Math.sin(i / 9), 1, 10], w: [3, -2 * Math.cos(i / 7), 1] }, 0.004); old.push([e.p, e.v, e.q]); }
+  for (const n of [0, 1, 10, 60]) { const s = e.at(n * 0.004), o = old[99 - n]; gap = Math.max(gap, norm(sub(s.p, o[0])), norm(sub(s.v, o[1])), Math.hypot(...s.q.map((x, i) => x - o[2][i]))); }
+  check('looking back retraces the prediction', gap < 1e-9, gap.toExponential(1));
+  e.update = up;
+  // Jacobian of a late camera reading against finite differences of the present state
+  let H; e.update = (n, h, y) => { H = { h, y }; }; const age = 0.04, look = () => { e.camera([5, 1, 0], [6, 4, 3.5], 0, age); return H; };
+  const base = look(), P = e.p, V = e.v, Q = e.q; let err = 0;
+  for (let c = 0; c < 9; c++) {
+    const d = [0, 0, 0]; d[c % 3] = 1e-6; if (c < 3) e.p = G.m.add(P, d); else if (c < 6) e.v = G.m.add(V, d); else e.q = qmul(Q, qexp(d));
+    const y = look().y; e.p = P; e.v = V; e.q = Q;
+    base.h.forEach((row, i) => { const an = row.filter(x => x[0] === c).reduce((s, x) => s + x[1], 0); err = Math.max(err, Math.abs((base.y[i] - y[i]) / 1e-6 - an)); });
+  }
+  check('late camera Jacobian matches finite differences', err < 0.02, err.toExponential(1)); // looser: it leaves out second-order terms in age
+
+  const a = new G.Race({ seed: 3, delay: 0 }).run(), b = new G.Race({ seed: 3, delay: 0, allowDelay: false }).run(), d = new G.Race({ seed: 3, delay: 1 }).run();
+  check('with no delay, allowing for it changes nothing', JSON.stringify(a) === JSON.stringify(b)); check('delay changes the race', a.est !== d.est);
+  // Fingerprint of a default race recorded before delay existed. If the flight code or physics changes on purpose, record it again.
+  check('default race matches the one before delay was added', Math.abs(a.est - 0.035506439965) < 1e-6 && Math.abs(a.time - 20.72) < 1e-6, `${a.est}, ${a.time}`);
+};
+
 // Regressions for crashes seen with the sliders turned up.
 const regress = () => {
   let worst = 0; for (let s = 101; s < 121; s++) { const r = new G.Race({ seed: s, noise: 5 }); while (r.t < G.HOLD) r.step(); worst = Math.max(worst, norm(sub(r.ekf.p, r.quad.p))); }
@@ -175,8 +214,8 @@ const mc = (label, cfg, judge) => {
 };
 const max = { noise: 5, pace: 2.2, wind: 16, gust: 14 }, all = ['paddock', 'slalom', 'tower', 'random'];
 const suites = {
-  unit: () => { unit(); regress(); },
-  learning, damage,
+  unit: () => { unit(); regress(); delays(); catchUp(); },
+  learning, damage, lateRaces,
   noisy: () => { for (const c of all) mc(`noise 5x, ${c}`, { course: c, noise: 5 }, o => o.clean >= 0.95 && o.nees < 4.5); },
   fastRandom: () => mc('pace 2.2x, random', { course: 'random', pace: 2.2 }, o => o.clean >= 0.95 && o.nees < 4.5),
   fast: () => { for (const c of all.slice(0, 3)) mc(`pace 2.2x, ${c}`, { course: c, pace: 2.2 }, o => o.clean >= 0.95 && o.nees < 4.5); },
@@ -198,6 +237,11 @@ const suites = {
     mc('wind 10 m/s, gusts 8', { wind: 10, gust: 8 }, o => o.clean >= 0.9);
     mc('double sensor noise', { noise: 2 }, o => o.clean >= 0.9);
     mc('pace 1.5', { pace: 1.5 }, o => o.clean >= 0.9);
+  },
+  delay: () => {
+    mc('delay 1x', { delay: 1 }, o => o.clean >= 0.95);
+    mc('delay 3x', { delay: 3 }, o => o.clean >= 0.9);
+    mc('delay 3x, not allowed for', { delay: 3, allowDelay: false }, o => o.clean < 0.3); // expected to lose the race
   },
   ablation: () => {
     mc('no GPS', { gps: false }, o => o.clean >= 0.9);
