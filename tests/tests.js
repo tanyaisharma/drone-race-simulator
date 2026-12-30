@@ -1,7 +1,7 @@
 // Runs under Node, or under the JavaScriptCore shell that ships with macOS. See run.sh.
 const isNode = typeof process !== 'undefined' && !!process.versions?.node;
 const args = isNode ? process.argv.slice(2) : [...arguments], say = isNode ? console.log : print;
-for (const f of ['math', 'vehicle', 'ekf', 'guidance', 'control', 'race']) {
+for (const f of ['math', 'vehicle', 'ekf', 'guidance', 'control', 'race', 'learn']) {
   if (isNode) (0, eval)(require('fs').readFileSync(__dirname + '/../sim/' + f + '.js', 'utf8')); else load('sim/' + f + '.js');
 }
 const G = globalThis.GNC, { sub, norm, dot, rotm, rmul, rtmul, qexp, qmul } = G.m;
@@ -57,6 +57,32 @@ const unit = () => {
   const p = new G.Race({ ...still, nav: 'truth' }).run(); check('perfect sensors, no wind: clean', p.outcome === 'clean' && p.trk < 0.15, `tracking ${p.trk.toFixed(3)} m`);
 };
 
+// Learning from failed races.
+const learning = () => {
+  const c = G.course('paddock'), n = c.gates.length, aim = Array.from({ length: 2 * n }, (_, k) => k === 3 ? [0.5, -0.4] : [0, 0]), care = c.gates.map((_, g) => g === 3 ? 1.3 : 1);
+  const base = G.plan(c, 2, 1), tr = G.adapt(c, 2, 1, null, { aim, care }), at = k => { const x = sub(tr.at(tr.gateT[k]).p, c.gates[k % n].p); return [dot(x, c.gates[k % n].l), x[2]]; };
+  check('a lesson moves only the gate it is about', Math.hypot(at(3)[0] - 0.5, at(3)[1] + 0.4) < 1e-6 && aim.every((_, k) => k === 3 || Math.hypot(...at(k)) < 1e-6));
+  check('care slows the drone at its gate', norm(tr.at(tr.gateT[3]).v) < 0.95 * norm(base.at(base.gateT[3]).v));
+  const same = G.adapt(c, 2, 1, null, { aim: [], care: [] }); check('no lessons, no change', Math.abs(same.total - base.total) < 1e-9);
+
+  // A made-up race that clipped gate 2, 0.9 m to the left of its centre
+  const fake = nav => ({ course: c, total: 2 * n, next: 1, outcome: 'crash', hitGate: 1, results: [{ gate: 0, ok: true }], cross: [{ miss: [0.1, 0], nav: [0, 0] }, { miss: [0.9, 0], nav: [nav, 0] }] });
+  const lost = G.learn(fake(-0.9)), pushed = G.learn(fake(0));
+  check('a miss is corrected the other way', lost.aim[1][0] < -0.5 && lost.aim[0][0] === 0, lost.note);
+  check('it slows down when pushed, not when lost', pushed.care[1] > 1 && lost.care.every(x => x === 1), pushed.note);
+  check('lessons for another race keep care and drop aim', G.carryOver({ course: 'paddock' }, pushed).aim.length === 0 && G.carryOver({ course: 'paddock' }, pushed).care[1] > 1 && G.carryOver({ course: 'random' }, pushed) === null);
+
+  const hard = { ...max, camera: false }, raw = { nav: 'raw', seed: 101 }, a = G.attempts({ seed: 3 }).runs, b = G.attempts(raw).runs;
+  check('a clean race is flown once', a.length === 1 && a[0].outcome === 'clean'); check('it stops after its last try', b.length === G.learning.tries && b.every(x => x.outcome !== 'clean'));
+  check('the first try is the ordinary race', b[0].est === new G.Race(raw).run().est);
+  let far = 0, first = 0, end = 0, tries = 0, same2 = 0; const lostCfg = { camera: false, radio: false, noise: 3 };
+  for (let s = 101; s < 125; s++) { const { runs } = G.attempts({ ...lostCfg, seed: s }); first += runs[0].outcome === 'clean'; end += runs[runs.length - 1].outcome === 'clean'; runs.forEach((r, i) => { for (const a of r.lessons?.aim || []) far = Math.max(far, ...a.map(Math.abs)); if (i && r.outcome !== 'clean') { tries++; same2 += r.why === runs[i - 1].why && r.passed === runs[i - 1].passed; } }); }
+  check('learning rescues races lost to position error', end >= 22 && end > first + 4, `${first} of 24 clean first time, ${end} after learning`);
+  check('it does not repeat the same failure', same2 <= tries / 4, `${same2} of ${tries} failed retries`); check('aim stays within its limit', far <= G.learning.far);
+  let known = null; for (let s = 1; s <= 8; s++) known = G.carryOver({ course: 'paddock' }, G.attempts({ ...hard, seed: s }, known).lessons);
+  check('races teach something that carries to the next', known && known.care.some(x => x > 1), known && known.care.map(x => x.toFixed(2)).join(' '));
+};
+
 // Regressions for crashes seen with the sliders turned up.
 const regress = () => {
   let worst = 0; for (let s = 101; s < 121; s++) { const r = new G.Race({ seed: s, noise: 5 }); while (r.t < G.HOLD) r.step(); worst = Math.max(worst, norm(sub(r.ekf.p, r.quad.p))); }
@@ -85,6 +111,7 @@ const mc = (label, cfg, judge) => {
 const max = { noise: 5, pace: 2.2, wind: 16, gust: 14 }, all = ['paddock', 'slalom', 'tower', 'random'];
 const suites = {
   unit: () => { unit(); regress(); },
+  learning,
   noisy: () => { for (const c of all) mc(`noise 5x, ${c}`, { course: c, noise: 5 }, o => o.clean >= 0.95 && o.nees < 4.5); },
   fastRandom: () => mc('pace 2.2x, random', { course: 'random', pace: 2.2 }, o => o.clean >= 0.95 && o.nees < 4.5),
   fast: () => { for (const c of all.slice(0, 3)) mc(`pace 2.2x, ${c}`, { course: c, pace: 2.2 }, o => o.clean >= 0.95 && o.nees < 4.5); },

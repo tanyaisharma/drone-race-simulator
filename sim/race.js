@@ -9,7 +9,9 @@ class Race {
   constructor(cfg = {}) {
     const c = this.cfg = { ...G.defaults, ...cfg };
     this.course = G.course(c.course, c.seed);
-    this.traj = G.plan(this.course, c.laps, c.pace, [c.course, c.course === 'random' ? c.seed : 0, c.laps, c.pace].join());
+    const key = [c.course, c.course === 'random' ? c.seed : 0, c.laps, c.pace].join();
+    this.traj = c.lessons ? G.adapt(this.course, c.laps, c.pace, key, c.lessons) : G.plan(this.course, c.laps, c.pace, key);
+    this.cross = []; // where the drone went through, or past, each gate
     this.quad = new G.Quad(this.course.start, this.course.yaw, new Rng(c.seed * 7 + 1));
     this.windModel = new G.Wind(c, new Rng(c.seed * 7 + 2));
     this.sensors = new G.Sensors(c, new Rng(c.seed * 7 + 3));
@@ -78,11 +80,14 @@ class Race {
       if (da * db > 0 || da === db) continue;
       const f = da / (da - db), x = sub([0, 1, 2].map(j => a[j] + f * (b[j] - a[j])), g.p);
       const off = Math.max(Math.abs(dot(x, g.l)), Math.abs(x[2]));
+      if (db > da && this.next < this.total && i === this.next % gs.length && off < 10) {
+        const e = sub(this.est.p, b); this.cross[this.next] = { miss: [dot(x, g.l), x[2]], nav: [dot(e, g.l), e[2]] };
+      }
       if (off > S.inner - rad && off < S.outer + rad) { this.hitGate = i; return end('crash', `clipped gate ${i + 1}`); }
       if (off <= S.inner - rad && db > da && this.next < this.total && i === this.next % gs.length) this.score(true, norm(x));
     }
     // The plan is well past the gate and we never went through it: a miss.
-    if (this.next < this.total && this.s > this.traj.t0[this.next + 1] + 0.8) this.score(false, null);
+    if (this.next < this.total && this.s > this.traj.gateT[this.next] + 0.8) this.score(false, null);
     if (this.finish !== null && this.t > this.finish + 1.2) return end(this.results.every(r => r.ok) ? 'clean' : 'missed', `${this.results.filter(r => !r.ok).length} missed`);
     if (this.t > HOLD + 3 * this.traj.total + 10) end('timeout', 'ran out of time');
   }
