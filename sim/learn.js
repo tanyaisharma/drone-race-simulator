@@ -40,7 +40,7 @@ G.learn = (race, old) => {
     const at = `gate ${f.k % n + 1}`, go = [], d = aim[f.k].map((x, i) => x - (was[f.k]?.[i] || 0));
     if (Math.abs(d[0]) >= 0.1) go.push(`aim ${Math.abs(d[0]).toFixed(1)} m further ${d[0] > 0 ? 'left' : 'right'}`); if (Math.abs(d[1]) >= 0.1) go.push(`aim ${Math.abs(d[1]).toFixed(1)} m ${d[1] > 0 ? 'higher' : 'lower'}`);
     if (f.cause !== 'lost') go.push('slow down there');
-    note = (f.miss ? `It ${race.cross[f.k].hit ? `hit the rock on the way to ${at}, ${way(f.miss)} of its line` : `reached ${at} ${way(f.miss)}`}, because it ${f.cause === 'lost' ? 'misjudged where it was' : 'was pushed off its line'}.` : `It never reached ${at}.`) + (go.length ? ` Next time it will ${list(go)}.` : '');
+    note = (f.miss ? `It ${race.cross[f.k].hit ? `hit the ${race.hull?.grounded ? 'ground' : 'rock'} on the way to ${at}, ${way(f.miss)} of its line` : `reached ${at} ${way(f.miss)}`}, because it ${f.cause === 'lost' ? 'misjudged where it was' : 'was pushed off its line'}.` : `It never reached ${at}.`) + (go.length ? ` Next time it will ${list(go)}.` : '');
   }
   const out = { aim, care, note }; out.id = JSON.stringify([aim.map(a => a.map(x => +x.toFixed(3))), care.map(x => +x.toFixed(3))]); // same id, same path
   return out;
@@ -54,10 +54,11 @@ G.carryOver = (cfg, lessons) => {
 
 // Flies a race, learning after each failure, until it is clean or out of tries. Returns every attempt in order, with the
 // lessons it flew on, and what the drone knows at the end.
-G.attempts = (cfg, lessons = null, tries = L.tries) => {
+G.attempts = (...a) => { const it = G.attempt(...a); let x; do x = it.next(); while (!x.done); return x.value; };
+G.attempt = function* (cfg, lessons = null, tries = L.tries) { // the same, a slice at a time, for a page that has to stay responsive
   const runs = [];
   for (let i = 0; i < tries; i++) {
-    const race = new G.Race({ ...cfg, lessons }), r = race.run(); runs.push({ ...r, lessons });
+    const race = new G.Race({ ...cfg, lessons }); while (!race.done) { for (let k = 0; k < 25; k++) race.step(); yield; } const r = race.summary(); runs.push({ ...r, lessons });
     if (r.outcome === 'clean' || r.outcome === 'scraped' || r.outcome === 'grounded') break; // grounded: it never flew, so there is nothing to learn
     lessons = G.learn(race, lessons); runs[i].note = lessons.note;
   }

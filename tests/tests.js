@@ -1,7 +1,7 @@
 // Runs under Node, or under the JavaScriptCore shell that ships with macOS. See run.sh.
 const isNode = typeof process !== 'undefined' && !!process.versions?.node;
 const args = isNode ? process.argv.slice(2) : [...arguments], say = isNode ? console.log : print;
-for (const f of ['math', 'vehicle', 'ekf', 'filters', 'guidance', 'control', 'damage', 'race', 'learn', 'compare', 'mountain']) {
+for (const f of ['math', 'vehicle', 'ekf', 'filters', 'guidance', 'control', 'damage', 'feelers', 'race', 'learn', 'compare', 'mountain']) {
   if (isNode) (0, eval)(require('fs').readFileSync(__dirname + '/../sim/' + f + '.js', 'utf8')); else load('sim/' + f + '.js');
 }
 const G = globalThis.GNC, { sub, norm, dot, rotm, rmul, rtmul, qexp, qmul } = G.m;
@@ -94,7 +94,7 @@ const damage = () => {
   const c = G.course('paddock'), g = c.gates[1], floor = (x, y, z) => -z - 0.3;
   const wall = d => () => (x, y, z) => { const a = (x - g.p[0]) * g.n[0] + (y - g.p[1]) * g.n[1], b = (x - g.p[0]) * g.l[0] + (y - g.p[1]) * g.l[1]; return Math.max(floor(x, y, z), Math.min(0.4 - Math.abs(a), b - d, 6 - b)); };
   const fly = (rock, o) => { const r = new G.Race({ nav: 'truth', wind: 0, gust: 0, laps: 1, rock, ...o }); r.out = r.run(); return r; };
-  const open = fly(() => floor), plain = new G.Race({ nav: 'truth', wind: 0, gust: 0, laps: 1 }).run();
+  const open = fly(() => floor, { feel: false }), plain = new G.Race({ nav: 'truth', wind: 0, gust: 0, laps: 1 }).run();
   check('nothing to hit, nothing changes', open.out.outcome === 'clean' && open.out.time === plain.time && open.hull.marks.length === 0);
   const head = fly(wall(-3)); check('flying straight into a wall wrecks it', head.out.outcome === 'crash' && !head.hull.verdict.ok && head.hull.hits[0].speed > 5, `${head.out.why}; ${head.hull.verdict?.why}`);
   let into = 0; const probe = fly(wall(-3)); for (const h of probe.hull.hits) into = Math.max(into, h.p.reduce((s, x, i) => s + (i < 2 ? (x - g.p[i]) * g.n[i] : 0), 0)); check('it does not pass through the wall', into < 0.4);
@@ -121,6 +121,33 @@ const mountain = () => {
   const cfg = { camera: false, radio: false, noise: 5, rock: G.rock }; let first = 0, end = 0; const fin = r => r.outcome === 'clean' || r.outcome === 'scraped';
   for (let s = 1; s <= 30; s++) { const { runs } = G.attempts({ ...cfg, seed: s }); first += fin(runs[0]); end += fin(runs[runs.length - 1]); }
   check('learning gets it past the rock', end >= 28 && end > first, `${first} of 30 finished first time, ${end} after learning`);
+};
+// The app's own presets, through the mountain, with learning. `min`: how many of the races must be finished.
+const finishes = (name, cfg, seeds, min) => {
+  let end = 0, first = 0, tries = 0; for (const seed of seeds) { const { runs } = G.attempts({ ...cfg, seed, rock: G.rock }), ok = r => ['clean', 'scraped'].includes(r.outcome); first += ok(runs[0]); end += ok(runs[runs.length - 1]); tries += runs.length; }
+  check(`${name}: finishes despite the conditions`, end >= min, `${first} of ${seeds.length} first time, ${end} after learning, ${(tries / seeds.length).toFixed(1)} tries each`);
+};
+const six = [201, 202, 203, 204, 205, 206], worst = course => finishes(`everything maxed, ${course}`, { ...G.presets['Everything maxed'], course }, six, 5);
+const preset = name => finishes(name, G.presets[name], six, 5);
+// How a flight ends when it should not go on, and what the drone does about bad sensors.
+const limits = () => {
+  const plain = o => new G.Race({ nav: 'truth', wind: 0, gust: 0, ...o }), away = plain({ rock: G.rock }); while (away.t < G.HOLD + 2) away.step();
+  away.quad.p = [away.edge.c[0] + away.edge.r + 0.5, away.edge.c[1], 5]; away.step(); check('leaving the course ends the flight as a crash', away.done && away.outcome === 'crash' && /off the course/.test(away.why), away.why);
+  const open = plain(); while (open.t < G.HOLD + 2) open.step(); open.quad.p = [0, 0, open.edge.r + 1]; open.step(); check('so does flying far too high, and without rock', open.outcome === 'crash', open.why);
+  let room = 99; for (const course of ['paddock', 'slalom', 'tower', 'random']) { const r = plain({ course, pace: 2.2 }); while (!r.done) { r.step(); room = Math.min(room, r.edge.r - norm(sub(r.quad.p, r.edge.c))); } } check('a good race never comes near the edge', room > 10, `${room.toFixed(0)} m to spare`);
+  const dive = rock => { const r = plain({ rock }); while (r.quad.p[2] < 1.5) r.step(); r.quad.v = [0, 0, -14]; r.quad.p = [r.quad.p[0], r.quad.p[1] - 6, 2.5]; let low = 9; while (!r.done && r.t < 20) { r.step(); low = Math.min(low, r.quad.p[2] - (rock ? r.hull.solid.ground(r.quad.p[0], r.quad.p[1]) : 0)); } return { r, low }; };
+  const a = dive(G.rock), b = dive(); check('flying into the sand is a crash, and it does not sink in', a.r.outcome === 'crash' && /ground/.test(a.r.why) && a.low > -0.1, `${a.r.why}, lowest ${a.low.toFixed(2)} m`); check('hitting the ground is a crash without the mountain too', b.r.outcome === 'crash' && /ground/.test(b.r.why), b.r.why);
+  const slow = plain({ nav: 'ekf' }); while (slow.t < G.HOLD + 0.5) slow.step(); slow.quad.p[2] = slow.quad.pad + 0.9; slow.step(); slow.quad.p[2] = slow.quad.pad - 0.01; slow.quad.v = [0, 0, -0.5]; slow.step(); check('even a gentle touch of the ground in flight is a crash', slow.outcome === 'crash', slow.why);
+  // On the pad it measures how bad its sensors are
+  const pad = o => { const r = new G.Race({ rock: G.rock, ...o }); while (r.t < G.HOLD) r.step(); return r; }, good = pad({}), bad = pad({ noise: 5, surprise: 5 });
+  check('it trusts sensors that match their datasheet', good.trust === 1 && !good.slowed); check('it measures sensors that do not', Math.abs(bad.trust - 25) < 2.5, `measured ${bad.trust.toFixed(1)}x, really 25x`);
+  check('and flies slower on the same path', bad.traj.top() < 7.5 && Math.abs(norm(sub(bad.traj.at(bad.traj.gateT[4]).p, bad.course.gates[4].p))) < 1e-6, `at most ${bad.traj.top().toFixed(1)} m/s`);
+  // Motor commands carried through the equations of motion bridge the delay of the motion sensor
+  const r = new G.Race({ noise: 0, wind: 0, gust: 0, delay: 4, pace: 2.2 }); let was = 0, now = 0; while (r.t < G.HOLD + 6) { r.step(); if (r.t > G.HOLD + 1 && r.k % 2 === 1) { was = Math.max(was, norm(sub(r.ekf.p, r.quad.p))); now = Math.max(now, norm(sub(r.est.p, r.quad.p))); } }
+  check('it works out where it is now from late readings', now < was / 3, `off by ${(now * 100).toFixed(0)} cm instead of ${(was * 100).toFixed(0)} cm`);
+  // Distance sensors: one wall to the left
+  const f = new G.Feelers((x, y) => y - 1, 0, 1), q = { p: [0, 0, 5], q: [1, 0, 0, 0] }, est = { v: [0, 0, 0], q: q.q }; f.track(est, 0.004, 0); for (let i = 0; i < 60; i++) { f.hear(f.read(q), 0, i * 0.02); f.shift([[0, 0, 0]], 25, i * 0.02, 0.02); }
+  check('distance sensors push the path away from a wall', f.x[1] < -0.5 && Math.abs(f.x[0]) < 0.3, f.x.map(x => x.toFixed(2)).join(', ')); const o = new G.Feelers(() => -9, 0, 1); check('and see nothing in open air', o.read(q).every(d => d === null));
 };
 // The filters that can stand in for the EKF.
 const filters = () => {
@@ -226,7 +253,10 @@ const mc = (label, cfg, judge) => {
 const max = { noise: 5, pace: 2.2, wind: 16, gust: 14 }, all = ['paddock', 'slalom', 'tower', 'random'];
 const suites = {
   unit: () => { unit(); regress(); delays(); catchUp(); },
-  learning, damage, mountain, lateRaces,
+  learning, damage, mountain, limits,
+  worst1: () => worst('paddock'), worst2: () => worst('slalom'), worst3: () => worst('tower'), worst4: () => worst('random'),
+  presets1: () => { for (const n of ['Storm', 'Bad sensors', 'Lost signals']) preset(n); }, presets2: () => { preset('No GPS or camera'); finishes('No position signals', G.presets['No position signals'], six, 3); },
+  lateRaces,
   noisy: () => { for (const c of all) mc(`noise 5x, ${c}`, { course: c, noise: 5 }, o => o.clean >= 0.95 && o.nees < 4.5); },
   fastRandom: () => mc('pace 2.2x, random', { course: 'random', pace: 2.2 }, o => o.clean >= 0.95 && o.nees < 4.5),
   fast: () => { for (const c of all.slice(0, 3)) mc(`pace 2.2x, ${c}`, { course: c, pace: 2.2 }, o => o.clean >= 0.95 && o.nees < 4.5); },
