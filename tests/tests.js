@@ -1,7 +1,7 @@
 // Runs under Node, or under the JavaScriptCore shell that ships with macOS. See run.sh.
 const isNode = typeof process !== 'undefined' && !!process.versions?.node;
 const args = isNode ? process.argv.slice(2) : [...arguments], say = isNode ? console.log : print;
-for (const f of ['math', 'vehicle', 'ekf', 'filters', 'guidance', 'control', 'damage', 'race', 'learn', 'compare']) {
+for (const f of ['math', 'vehicle', 'ekf', 'filters', 'guidance', 'control', 'damage', 'race', 'learn', 'compare', 'mountain']) {
   if (isNode) (0, eval)(require('fs').readFileSync(__dirname + '/../sim/' + f + '.js', 'utf8')); else load('sim/' + f + '.js');
 }
 const G = globalThis.GNC, { sub, norm, dot, rotm, rmul, rtmul, qexp, qmul } = G.m;
@@ -111,6 +111,17 @@ const damage = () => {
   flip.run(); check('a fall it can recover from does not end the race', ['scraped', 'missed'].includes(flip.outcome) && flip.hull.falls[0].verdict.ok, `${flip.outcome}, fell ${flip.hull.falls.length} time, ${flip.hull.falls[0].verdict?.why}`);
   const more = G.learn(head, null), k = head.hull.cause().gate; check('it learns from the knock that brought it down', Math.hypot(...more.aim[k]) > 0 || more.care[k % c.gates.length] > 1, more.note);
 };
+// The real mountain, as the app flies it.
+const mountain = () => {
+  for (const course of ['paddock', 'slalom', 'tower', 'random']) {
+    const r = new G.Race({ course, rock: G.rock }), solid = G.rock(r); let near = 9; for (let i = 60; i <= 1500; i++) { const p = r.traj.at(r.traj.total * i / 1500).p; for (let a = 0; a < 6; a++) for (const d of [0.5, 0.8]) { const x = p.slice(); x[a >> 1] += a & 1 ? d : -d; if (x[2] > 0.3 && solid(...x) > 0) near = Math.min(near, d); } }
+    let ok = 0; for (let s = 1; s <= 6; s++) ok += new G.Race({ course, seed: s, rock: G.rock }).run().outcome === 'clean';
+    check(`${course}: the racing line clears the rock, and default races are clean`, near === 9 && ok === 6, `${ok} of 6 clean`);
+  }
+  const cfg = { camera: false, radio: false, noise: 5, rock: G.rock }; let first = 0, end = 0; const fin = r => r.outcome === 'clean' || r.outcome === 'scraped';
+  for (let s = 1; s <= 30; s++) { const { runs } = G.attempts({ ...cfg, seed: s }); first += fin(runs[0]); end += fin(runs[runs.length - 1]); }
+  check('learning gets it past the rock', end >= 28 && end > first, `${first} of 30 finished first time, ${end} after learning`);
+};
 // The filters that can stand in for the EKF.
 const filters = () => {
   const twin0 = f => f.standard(); // the scaled start covariance, in the EKF's terms
@@ -215,7 +226,7 @@ const mc = (label, cfg, judge) => {
 const max = { noise: 5, pace: 2.2, wind: 16, gust: 14 }, all = ['paddock', 'slalom', 'tower', 'random'];
 const suites = {
   unit: () => { unit(); regress(); delays(); catchUp(); },
-  learning, damage, lateRaces,
+  learning, damage, mountain, lateRaces,
   noisy: () => { for (const c of all) mc(`noise 5x, ${c}`, { course: c, noise: 5 }, o => o.clean >= 0.95 && o.nees < 4.5); },
   fastRandom: () => mc('pace 2.2x, random', { course: 'random', pace: 2.2 }, o => o.clean >= 0.95 && o.nees < 4.5),
   fast: () => { for (const c of all.slice(0, 3)) mc(`pace 2.2x, ${c}`, { course: c, pace: 2.2 }, o => o.clean >= 0.95 && o.nees < 4.5); },

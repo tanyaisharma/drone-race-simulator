@@ -1,5 +1,5 @@
 // The mountain as numbers: ground height, and a density field that is positive inside rock. No drawing here, so races can
-// be flown against it anywhere. world.js turns the same field into the mesh, so what you see is what the drone can hit.
+// be flown against it anywhere. ui/world.js turns the same field into the mesh, so what you see is what the drone can hit.
 (() => {
 const G = globalThis.GNC, { sub, norm, clamp, Rng } = G.m, SUN = G.m.unit([-0.60, 0.77, 0.19]);
 const hash = (x, y) => { const s = Math.sin(x * 127.1 + y * 311.7) * 43758.5453; return s - Math.floor(s); };

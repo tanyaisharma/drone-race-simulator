@@ -2,9 +2,9 @@
 const G = GNC, $ = id => document.getElementById(id), { sub, norm } = G.m, calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const cfg = { ...G.defaults }, ui = { view: 'brief', test: 'one', cam: 'chase', rate: 1, sheet: false };
 const live = new Set(['wind', 'gust', 'nav', 'gps', 'camera', 'baro', 'mag', 'radio']);
-const sliders = [['pace', 'Pace', 0.5, 2.2, 0.1, x => x.toFixed(1) + '×'], ['wind', 'Wind', 0, 16, 1, x => x + ' m/s'], ['gust', 'Gusts up to', 0, 14, 1, x => x + ' m/s'], ['noise', 'Sensor noise', 0, 5, 0.5, x => x + '×'], ['surprise', 'Sensors worse than expected', 1, 5, 0.5, x => x === 1 ? 'No' : x + '×']];
+const sliders = [['pace', 'Pace', 0.5, 2.2, 0.1, x => x.toFixed(1) + '×'], ['wind', 'Wind', 0, 16, 1, x => x + ' m/s'], ['gust', 'Gusts up to', 0, 14, 1, x => x + ' m/s'], ['noise', 'Sensor noise', 0, 5, 0.5, x => x + '×'], ['surprise', 'Sensors worse than expected', 1, 5, 0.5, x => x === 1 ? 'No' : x + '×'], ['delay', 'Sensor delay', 0, 4, 0.5, x => x ? x + '×' : 'None']];
 const sensors = [['gps', 'GPS'], ['camera', 'Gap camera'], ['baro', 'Barometer'], ['mag', 'Compass'], ['radio', 'Radio beacons']];
-const presets = { 'Race day': {}, 'Storm': { wind: 14, gust: 12 }, 'Noisy, no camera': { camera: false, noise: 3 }, 'Lost signals': { camera: false, radio: false, noise: 5 }, 'Bad sensors': { surprise: 4 }, 'Raw GPS': { nav: 'raw' }, 'Flat out': { pace: 2.2, wind: 8 } };
+const presets = { 'Race day': {}, 'Storm': { wind: 14, gust: 12 }, 'Noisy, no camera': { camera: false, noise: 3 }, 'Lost signals': { camera: false, radio: false, noise: 5 }, 'Bad sensors': { surprise: 4 }, 'Late sensors': { delay: 2 }, 'Raw GPS': { nav: 'raw' }, 'Flat out': { pace: 2.2, wind: 8 } };
 let race, world, playing = false, acc = 0, fixes = [], path = [], lastFix = null, last = 0, tick = 0, busy = false;
 // what the drone has learned, the settings it learned under, its failed tries at this race, and when it flies again
 let lessons = null, knows = '', tried = [], next = null; const TRIES = G.learning.tries, settings = seed => JSON.stringify({ ...cfg, seed: seed ? cfg.seed : 0 });
@@ -76,10 +76,10 @@ const say = x => String(x ?? '').replace(/\bgate/g, 'gap').replace(/(gap \d+) (?
 const through = r => r.outcome === 'clean' || r.outcome === 'scraped';
 const debrief = () => {
   const r = race, why = say(r.why), off = r.results.filter(x => x.off != null).sort((a, b) => b.off - a.off)[0], laps = r.lapTimes.map(x => x.toFixed(2) + ' s').join(', ');
-  $('d-t').textContent = through(r) ? r.time.toFixed(2) + ' s' : r.outcome === 'crash' ? 'Crashed' : r.outcome === 'missed' ? 'Missed a gap' : 'Timed out';
-  $('d-s').textContent = through(r) ? `${r.outcome === 'clean' ? 'Clean race.' : `Through every gap, but it touched the rock ${many(r.hull.hits.filter(x => !x.falling).length, 'time')}.`} ${r.lapTimes.length > 1 ? 'Laps' : 'Lap'} ${laps}. Its widest pass was gap ${off.gate % r.course.gates.length + 1}, ${(off.off * 100).toFixed(0)} cm from centre.` : `The drone ${r.outcome === 'crash' ? (/^(clipped|hit the rock)/.test(why) ? why : 'went down: ' + why) : r.outcome === 'missed' ? why + ' of ' + r.total + ' gaps' : why} after passing ${r.results.filter(x => x.ok).length} of ${r.total} gaps.`;
+  $('d-t').textContent = through(r) ? r.time.toFixed(2) + ' s' : r.outcome === 'crash' ? 'Crashed' : r.outcome === 'missed' ? 'Missed a gap' : r.outcome === 'grounded' ? 'No GPS' : 'Timed out';
+  $('d-s').textContent = through(r) ? `${r.outcome === 'clean' ? 'Clean race.' : `Through every gap, but it touched the rock ${many(r.hull.hits.filter(x => !x.falling).length, 'time')}.`} ${r.lapTimes.length > 1 ? 'Laps' : 'Lap'} ${laps}. Its widest pass was gap ${off.gate % r.course.gates.length + 1}, ${(off.off * 100).toFixed(0)} cm from centre.` : r.outcome === 'grounded' ? 'The drone stayed on its pad. Raw GPS steering needs a GPS fix, and GPS is switched off.' : `The drone ${r.outcome === 'crash' ? (/^(clipped|hit the rock)/.test(why) ? why : 'went down: ' + why) : r.outcome === 'missed' ? why + ' of ' + r.total + ' gaps' : why} after passing ${r.results.filter(x => x.ok).length} of ${r.total} gaps.`;
   { const h = r.hull, d = h.state(), v = h.verdict, x = list(harmed(d)), up = h.falls.find(f => f.verdict?.ok); $('d-d').textContent = !h.hits.length ? '' : (x ? `Damage: ${x}. ` : '') + (r.outcome === 'crash' && v ? `It can’t take off again: ${v.why}.` : up ? `It fell ${up.t.toFixed(0)} s in, but every rotor could still carry its share, so it took off again.` : ''); }
-  const n = tried.length, on = $('learn').checked; $('d-l').textContent = through(r) ? (n ? `It learned from ${n} failed ${n > 1 ? 'tries' : 'try'}.` : '') : !on ? '' : say(lessons?.note) + (next ? ' Flying again shortly.' : r.cfg.nav === 'raw' ? ` Still failing after ${n} tries. Raw GPS is wrong in a different way each time, so there is no steady error to learn.` : ` Still failing after ${n} tries. Fly again to keep learning.`);
+  const n = tried.length, on = $('learn').checked && r.outcome !== 'grounded'; $('d-l').textContent = through(r) ? (n ? `It learned from ${n} failed ${n > 1 ? 'tries' : 'try'}.` : '') : !on ? '' : say(lessons?.note) + (next ? ' Flying again shortly.' : r.cfg.nav === 'raw' ? ` Still failing after ${n} tries. Raw GPS is wrong in a different way each time, so there is no steady error to learn.` : ` Still failing after ${n} tries. Fly again to keep learning.`);
   $('debrief').hidden = false;
 };
 
@@ -162,6 +162,7 @@ const change = (k, v) => { cfg[k] = v; if (live.has(k)) { race.cfg[k] = v; show(
 for (const [k] of sliders) $(k).addEventListener(live.has(k) ? 'input' : 'change', () => change(k, +$(k).value));
 for (const [k, , , , , f] of sliders) if (!live.has(k)) $(k).addEventListener('input', () => { $('o-' + k).textContent = f(+$(k).value); });
 $('learn').onchange = () => { if (!$('learn').checked && next) { next = null; debrief(); } show(); if (ui.view === 'trials') test(); };
+$('dice').onclick = () => { change('seed', 1 + Math.floor(Math.random() * 9999)); show(); };
 $('forget').onclick = () => { lessons = null; restart(ui.view === 'fly' || ui.view === 'telemetry'); };
 for (const [k] of sensors) $(k).onchange = () => change(k, $(k).checked);
 $('nav').onchange = () => change('nav', $('nav').value); $('laps').onchange = () => change('laps', +$('laps').value);
@@ -176,7 +177,7 @@ const frame = now => {
     while (acc >= G.DT && !race.done) { race.step(); acc -= G.DT; adv += G.DT; if (race.k % 10 === 0) path.push(race.quad.p.slice()); if (race.lastGps && race.lastGps !== lastFix) { lastFix = race.lastGps; if (race.t > G.HOLD) fixes.push(lastFix.p); if (fixes.length > 25) fixes.shift(); } }
     if (race.done) {
       playing = false;
-      if (!through(race)) { tried.push(path); if ($('learn').checked) { lessons = G.learn(race, race.cfg.lessons); knows = settings(true); if (tried.length < TRIES) next = now + 8000; } } // time to read what it learned
+      if (!through(race) && race.outcome !== 'grounded') { tried.push(path); if ($('learn').checked) { lessons = G.learn(race, race.cfg.lessons); knows = settings(true); if (tried.length < TRIES) next = now + 8000; } } // time to read what it learned
       debrief(); world?.scars(through(race) ? tried : tried.slice(0, -1)); show();
     } if (++tick % 4 === 0 || race.done) { hud(); charts(); }
   }
@@ -191,7 +192,7 @@ const frame = now => {
 };
 const boot = d => {
   if (d?.cfg) Object.assign(cfg, d.cfg); if (d?.ui) Object.assign(ui, d.ui); drawCourses();
-  try { world = makeWorld($('gl')); } catch (e) { console.warn('No 3D view:', e.message); }
+  try { world = makeWorld($('gl')); } catch (e) { console.warn('No 3D view:', e.message); $('blank').hidden = false; }
   restart(ui.view === 'fly' || ui.view === 'telemetry'); if (ui.view === 'trials') test(); requestAnimationFrame(frame);
 };
 const dockSize = new ResizeObserver(() => { if (race) { document.documentElement.style.setProperty('--dock', $('dock').offsetHeight + 'px'); charts(); } }); dockSize.observe($('dock'));

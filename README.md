@@ -1,6 +1,6 @@
 # Drone race simulator
 
-A simulated quadrotor flies itself through race gates in gusty wind, using only noisy sensors. The browser viewer and the headless tests run the same flight code. No build step and no packages to install.
+A simulated quadrotor flies itself through natural gaps in a desert mountain, in gusty wind, using only noisy sensors. Hitting the rock damages it, and it learns from races it fails. The browser app and the headless tests run the same flight code. No build step and no packages to install.
 
 ## Run it
 
@@ -8,7 +8,7 @@ Open `index.html` in a browser, or serve the folder:
 
     python3 -m http.server 8123
 
-Then visit http://localhost:8123. The page works offline: three.js r128 is kept in `vendor/three-r128`, under its own MIT licence. Only the font comes from the web, and a system font replaces it when there is no connection.
+Then visit http://localhost:8123. The page works offline: three.js r128 is kept in `vendor/three-r128`, under its own MIT licence. The font, Hanken Grotesk, is in `vendor/hanken-grotesk` under the SIL Open Font License.
 
 Run the tests (Node if installed, otherwise the JavaScript engine built into macOS):
 
@@ -27,7 +27,10 @@ Run the tests (Node if installed, otherwise the JavaScript engine built into mac
 | `sim/damage.js` | Contact with solid rock or ground: knocks, wear, scratches, and whether it can take off again |
 | `sim/learn.js` | Debrief after a failed race, and the lessons the next plan uses |
 | `sim/compare.js` | Flies every filter through the same races and tabulates the results |
-| `viewer.js`, `index.html` | 3D view, controls, charts, 40-race batch, filter comparison |
+| `sim/mountain.js` | The mountain as numbers: a density field that the drone can hit and the 3D view draws |
+| `ui/app.js`, `ui/app.css`, `index.html` | Controls, charts, 40-race trials, filter comparison |
+| `ui/world.js` | 3D scene, drone, damage marks and cameras |
+| `mock-desert/` | An earlier desert design, kept for reference |
 
 **Estimation.** While the drone waits on its pad, the known position and zero speed hold the estimate still. The filter tracks position, velocity, attitude, accelerometer and gyro bias, barometer bias and slow GPS drift. The gate camera measures the vector to a gate at a known position, which corrects position and attitude and exposes the GPS drift. Four radio beacons (ultra-wideband style) at surveyed positions give distances with noise, dropouts and false echoes. Each beacon's fixed offset is measured on the pad before launch.
 
@@ -41,7 +44,7 @@ Run the tests (Node if installed, otherwise the JavaScript engine built into mac
 - *Complementary*: follows the motion sensor and moves a fixed share of the way toward every other reading. It keeps no measure of its own uncertainty.
 - *Particle*: 1000 weighted guesses at position, velocity and acceleration error. Attitude comes from a complementary filter.
 
-**Sensor delay.** Off by default. The `delay` setting (a slider in the viewer) scales how late each reading reaches the filter. The filter knows when each reading was taken: it runs its motion back to that moment, compares there, and corrects the present. Set `allowDelay: false` to make it treat every reading as current. The motion sensor's own delay is not corrected, so the estimate trails the drone by that much.
+**Sensor delay.** Off by default. The `delay` setting (a slider in the app) scales how late each reading reaches the filter. The filter knows when each reading was taken: it runs its motion back to that moment, compares there, and corrects the present. The Kalman, LQG and robust filters do this inside their own equations; for the others the reading is first brought up to date by the motion since. Set `allowDelay: false` to make it treat every reading as current. The motion sensor's own delay is not corrected, so the estimate trails the drone by that much.
 
 **Guidance.** Segments are 7th-order polynomials, continuous through the 6th derivative. A coordinate search shortens the segment times; a uniform slow-down then enforces thrust, speed and body-rate limits, including the thrust needed to beat drag, with some kept in reserve for corrections. If the drone falls behind, the plan waits for it.
 
@@ -52,7 +55,7 @@ Run the tests (Node if installed, otherwise the JavaScript engine built into mac
 
 This is trial-and-error correction (iterative learning control), not a neural network. The debrief uses the true position, as a crash site would show it; in flight the drone has only its sensors. The checkbox under the seed switches learning off, and the button below it clears what was learned.
 
-**Damage.** A race given `rock`, a function that says where solid ground is, lets the drone hit it. The mountain mock does this; the plain course does not, and still ends a race when the drone clips a gate.
+**Damage.** A race given `rock`, a function that says where solid ground is, lets the drone hit it. The app does this, using `sim/mountain.js`. Races without it, such as the ones behind the tables below, are flown through plain 2 m square gates and end when the drone clips one.
 
 - A knock pushes the drone off its path and is felt by its motion sensor. Blades wear with contact and snap when hit hard. Worn rotors lift less and shake the motion sensor. Harder knocks can stop a motor, break the gate camera or break the frame.
 - Each scrape leaves a mark on the part of the shell that touched.
@@ -62,6 +65,8 @@ This is trial-and-error correction (iterative learning control), not a neural ne
 **Control.** Position error sets a desired acceleration, which sets thrust and attitude. Planned jerk feeds the body rates forward. The accelerometer minus expected motor thrust gives drag, and drag gives the wind to lean against.
 
 ## Results
+
+These tables use plain gates, not the mountain.
 
 Clean races out of 100: 25 on each course, 2 laps, seeds 701 to 725, none of which were used for tuning.
 
@@ -88,7 +93,7 @@ The gate camera and the beacons back each other up. With both off, nothing corre
 
 ## Comparing filters
 
-Press "Compare the filters" in the page, or use Node with any settings from `G.defaults`:
+In the app, open Trials and choose "All filters" to fly them through the mountain. For plain gates, use Node with any settings from `G.defaults`:
 
     node tests/compare.js 25 noise=5 camera=false
 
