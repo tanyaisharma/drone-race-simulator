@@ -30,9 +30,7 @@ globalThis.makeWorld = canvas => {
   scene.add(sky);
 
   // ---------- noise and tiling textures ----------
-  const hash = (x, y) => { const s = Math.sin(x * 127.1 + y * 311.7) * 43758.5453; return s - Math.floor(s); };
-  const vn = (x, y) => { const i = Math.floor(x), j = Math.floor(y), u = x - i, v = y - j, a = u * u * (3 - 2 * u), b = v * v * (3 - 2 * v); return (hash(i, j) * (1 - a) + hash(i + 1, j) * a) * (1 - b) + (hash(i, j + 1) * (1 - a) + hash(i + 1, j + 1) * a) * b; };
-  const ss = (a, b, x) => { x = clamp((x - a) / (b - a), 0, 1); return x * x * (3 - 2 * x); };
+  const { hash, vn, ss, H } = G.terrain;
   const pn = (x, y, P, o) => { const i = Math.floor(x), j = Math.floor(y), u = x - i, v = y - j, a = u * u * (3 - 2 * u), b = v * v * (3 - 2 * v), h = (m, n) => hash((m % P + P) % P + o, (n % P + P) % P - o); return (h(i, j) * (1 - a) + h(i + 1, j) * a) * (1 - b) + (h(i, j + 1) * (1 - a) + h(i + 1, j + 1) * a) * b; };
   // rg: slope, b: height
   const tile = (n, k, f) => { const h = new Float32Array(n * n), d = new Uint8Array(n * n * 4); let lo = 9, hi = -9; for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const q = h[j * n + i] = f(i / n, j / n); lo = Math.min(lo, q); hi = Math.max(hi, q); } for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const q = 4 * (j * n + i), X = h[j * n + (i + 1) % n] - h[j * n + (i + n - 1) % n], Y = h[(j + 1) % n * n + i] - h[(j + n - 1) % n * n + i]; d[q] = clamp(127.5 + X * k * n, 0, 255); d[q + 1] = clamp(127.5 + Y * k * n, 0, 255); d[q + 2] = (h[j * n + i] - lo) / (hi - lo) * 255; d[q + 3] = 255; }
@@ -42,10 +40,7 @@ globalThis.makeWorld = canvas => {
 
   // ---------- sand ----------
   // a dune: long windward slope, knife crest, short slip face; crests wander and break
-  const dune = (x, y, L, o) => { const u = (x * 0.86 + y * 0.5) / L + 1.5 * vn(x / L / 2.1 + o, y / L / 2.1) + 0.3 * vn(x / L * 1.3, y / L * 1.3 + o), f = u - Math.floor(u), p = f < 0.74 ? Math.pow(f / 0.74, 1.45) : 1 - (f - 0.74) / 0.26, h = 1.06 - Math.sqrt((1 - p) ** 2 + 0.0036); return h * (0.35 + 0.65 * vn(x / L / 1.4 + 9 + o, y / L / 1.4)); };
   // the valley floor stays below z = 0, where the simulator's ground is; ranges rise beyond it
-  const ridge = (x, y) => { let q = 0, w = 0.5, f = 1 / 260, g = 1; for (let i = 0; i < 3; i++) { const n = (1.06 - Math.sqrt((2 * vn(x * f + 7, y * f + 3) - 1) ** 2 + 0.03)) ** 2 * g; q += n * w; g = Math.min(1, n * 1.7); w *= 0.5; f *= 2.07; } return q; };
-  const H = (x, y) => { const D = Math.hypot(x, y), t = ss(62, 260, D), m = ss(105, 470, D), open = 1 - 0.7 * ss(0.82, 0.985, (x * SUN.x + y * SUN.y) / (D + 1) / 0.976); return 1.5 * (dune(x, y, 26, 3) - 1) + t * (dune(x, y, 165, 0) * 13 - 2) + (m > 0 ? m * open * 330 * ridge(x, y) ** 1.25 : 0); };
   const TEX = 'uniform sampler2D uRip,uRock;', NOISE = 'float hh(vec2 p){return fract(sin(dot(p,vec2(12.98,78.23)))*43758.5);}float nn(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(hh(i),hh(i+vec2(1,0)),f.x),mix(hh(i+vec2(0,1)),hh(i+vec2(1,1)),f.x),f.y);}';
   const ROCK = `void rockTex(vec3 p,vec3 N,out vec3 g,out float h,out float h2){vec3 w=pow(abs(N),vec3(4.));w/=w.x+w.y+w.z;vec4 a=texture2D(uRock,p.yz),b=texture2D(uRock,p.xz),c=texture2D(uRock,p.xy),A=texture2D(uRock,mat2(2.6,1.7,-1.7,2.6)*p.yz),B=texture2D(uRock,mat2(2.6,1.7,-1.7,2.6)*p.xz),D=texture2D(uRock,mat2(2.6,1.7,-1.7,2.6)*p.xy);float fd=1.-smoothstep(14.,60.,length(wp-cameraPosition));
       g=(vec3(0.,a.rg-.5)+vec3(0.,A.rg-.5)*.7)*w.x+(vec3(b.r-.5,0.,b.g-.5)+vec3(B.r-.5,0.,B.g-.5)*.7)*w.y+(vec3(c.rg-.5,0.)+vec3(D.rg-.5,0.)*.7)*w.z;h=a.b*w.x+b.b*w.y+c.b*w.z;h2=mix(.5,A.b*w.x+B.b*w.y+D.b*w.z,.25+.75*fd);}
@@ -116,17 +111,24 @@ globalThis.makeWorld = canvas => {
     const N = new Float32Array(P.length), e = 0.0009; for (let i = 0; i < P.length; i += 3) { for (let it = 0; it < 2; it++) { const [x, y, z] = [P[i], P[i + 1], P[i + 2]]; let a = f(x + e, y, z) - f(x - e, y, z), b = f(x, y + e, z) - f(x, y - e, z), c = f(x, y, z + e) - f(x, y, z - e); const l = Math.hypot(a, b, c) || 1, d = clamp(f(x, y, z) / (l / (2 * e)), -s / 2, s / 2); a /= l; b /= l; c /= l; P[i] -= a * d; P[i + 1] -= b * d; P[i + 2] -= c * d; N[i] = a; N[i + 1] = b; N[i + 2] = c; } }
     const g = new T.BufferGeometry(); g.setAttribute('position', new T.Float32BufferAttribute(P, 3)); g.setAttribute('normal', new T.BufferAttribute(N, 3)); g.setIndex(X); return g;
   })();
+  const uMark = { mA: { value: Array.from({ length: 24 }, () => new T.Vector4()) }, mB: { value: Array.from({ length: 24 }, () => new T.Vector4()) }, mN: { value: Array.from({ length: 24 }, () => new T.Vector3()) }, mC: { value: 0 } }; // scratches from damage.js
   const shellMat = new T.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.34, metalness: 0, clearcoat: 0.5, clearcoatRoughness: 0.24 }); shellMat.extensions = { derivatives: true }; shellMat.onBeforeCompile = s => {
+    Object.assign(s.uniforms, uMark);
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 op;').replace('#include <begin_vertex>', '#include <begin_vertex>\nop=position;');
     // porcelain above the shut-line, gloss black below it and across the visor; a hairline of light wraps the tail
-    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 op;float edge(float d){float w=max(fwidth(d),1e-5);return smoothstep(-w,w,d);}')
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 op;uniform vec4 mA[24],mB[24];uniform vec3 mN[24];uniform int mC;float h1(float x){return fract(sin(x*91.7)*4375.5);}
+      // bare metal and torn coating along each streak: many fine parallel lines, deepest in the middle
+      vec2 scuffs(){vec2 o=vec2(0.);for(int i=0;i<24;i++){if(i>=mC)break;vec3 a=mA[i].xyz,b=mB[i].xyz,n=mN[i],q=op-a,ab=b-a;float away=abs(dot(q,n));if(away>.013)continue;q-=n*dot(q,n);float L=length(ab),t=dot(q,ab)/(L*L);if(t<-.05||t>1.05)continue;vec3 side=normalize(cross(n,ab));float u=dot(q,side),w=mA[i].w,k=mB[i].w;
+        float env=(1.-smoothstep(.5*w,w,abs(u)))*smoothstep(-.05,.12,t)*(1.-smoothstep(.75,1.05,t))*(1.-smoothstep(.008,.013,away)),id=floor(u/.00042)+float(i)*37.,line=step(.45,h1(id))*smoothstep(h1(id+3.)*.5-.1,h1(id+3.)*.5,t)*(1.-smoothstep(1.-h1(id+7.)*.5,1.1-h1(id+7.)*.5,t));
+        o=max(o,vec2(env*k*line,env*k));}return o;}
+      float edge(float d){float w=max(fwidth(d),1e-5);return smoothstep(-w,w,d);}`)
       .replace('#include <color_fragment>', `float ay=abs(op.y),body=1.-smoothstep(.030,.034,ay),cut=op.z-(.0030+.05*max(0.,op.x-.03)-.02*max(0.,-op.x-.05)),visor=op.x-(.066+.55*ay-.9*max(0.,op.z-.012)),white=mix(edge(op.z-.0015),edge(cut),body)*(1.-edge(visor));
         float gap=max(1.-edge(abs(cut)-.00035),1.-edge(abs(visor)-.00035))*body,spine=(1.-edge(ay-.0042+.03*max(0.,op.x+.02)))*edge(.028-op.x)*edge(op.x+.098)*edge(op.z-.008);white*=1.-spine;
         // underneath: a tapered titanium keel set into the gloss black, a hatch seam and a few cooling slits
         float low=(1.-edge(op.z-.0005))*body,kw=.0088*smoothstep(-.098,-.045,op.x)*(1.-.45*smoothstep(-.01,.062,op.x)),keel=(1.-edge(ay-kw))*edge(op.x+.094)*(1.-edge(op.x-.060))*low,seam=(1.-edge(abs(op.x+.012)-.0003))*keel,
           slit=(1.-edge(abs(fract((op.x+.066)/.0062)-.5)*.0062-.0008))*edge(op.x+.066)*(1.-edge(op.x+.035))*(1.-edge(ay-.0050));white=max(white,keel*(1.-seam)*(1.-slit));
-        diffuseColor.rgb=mix(vec3(.011,.013,.015),vec3(.15,.16,.17),white)*(1.-.9*gap*white);`)
-      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor=mix(.20,.40,white);').replace('#include <metalnessmap_fragment>', 'float metalnessFactor=.6*white;')
+        diffuseColor.rgb=mix(vec3(.011,.013,.015),vec3(.15,.16,.17),white)*(1.-.9*gap*white);vec2 sc=scuffs();diffuseColor.rgb=mix(mix(diffuseColor.rgb,vec3(.17,.155,.14),sc.y*.55),vec3(.66,.64,.60),sc.x);`)
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor=mix(mix(.20,.40,white),.62,sc.y);').replace('#include <metalnessmap_fragment>', 'float metalnessFactor=mix(.6*white,.75,sc.x);')
       .replace('#include <emissivemap_fragment>', `float ln=(1.-edge(abs(cut-.0019)-.00042))*(1.-smoothstep(-.075,-.02,op.x))*body;totalEmissiveRadiance+=vec3(1.9,2.7,3.4)*ln;
         float px=op.x-sign(op.x)*.092,pod=(1.-edge(abs(ay-.092)-.00055))*smoothstep(-.031,-.022,px)*(1.-smoothstep(-.010,-.004,px))*(1.-edge(op.z)),rail=(1.-edge(abs(ay-kw-.0011)-.00038))*low*smoothstep(-.092,-.080,op.x)*(1.-smoothstep(-.060,-.012,op.x));totalEmissiveRadiance+=vec3(1.5,2.2,2.8)*max(pod,rail);`).replace('#include <dithering_fragment>', 'gl_FragColor.rgb=min(gl_FragColor.rgb,vec3(12.));');
   };
@@ -142,7 +144,7 @@ globalThis.makeWorld = canvas => {
     add(new T.SphereGeometry(0.0046, 32, 20), new T.MeshPhysicalMaterial({ color: 0x020406, roughness: 0.12, metalness: 0.2, clearcoat: 1, clearcoatRoughness: 0.14 }), 0.034, 0, -0.0036); add(new T.TorusGeometry(0.0043, 0.00045, 12, 48), steel, 0.034, 0, -0.0062);
     const bladeM = new T.MeshStandardMaterial({ color: col(0x15181b), roughness: 0.32, metalness: 0.2, side: T.DoubleSide, transparent: true });
     G.vehicle.mx.forEach((x, i) => { const X = x * 0.092, Z = G.vehicle.my[i] * 0.092; add(new T.CylinderGeometry(0.0072, 0.0077, 0.0036, 48), steel, X, Z, 0.0154, HP); add(new T.SphereGeometry(0.0043, 28, 14), m(0x121417, 0.25, 0.4), X, Z, 0.0178).scale.z = 0.75;
-      const p = new T.Group(), b = new T.Mesh(bladeGeo, bladeM), d = new T.Mesh(new T.CircleGeometry(0.0645, 64), new T.MeshBasicMaterial({ color: col(0x9aa3a8), map: blur, transparent: true, side: T.DoubleSide, depthWrite: false })); b.castShadow = true; b.scale.y = G.vehicle.ms[i]; p.position.set(X, Z, 0.0188); p.add(b, d); p.userData = { s: G.vehicle.ms[i], b, d }; g.add(p); props.push(p); });
+      const p = new T.Group(), b = new T.Mesh(bladeGeo, bladeM.clone()), d = new T.Mesh(new T.CircleGeometry(0.0645, 64), new T.MeshBasicMaterial({ color: col(0x9aa3a8), map: blur, transparent: true, side: T.DoubleSide, depthWrite: false })); b.castShadow = true; b.scale.y = G.vehicle.ms[i]; p.position.set(X, Z, 0.0188); p.add(b, d); p.userData = { s: G.vehicle.ms[i], b, d, i }; g.add(p); props.push(p); });
     g.scale.setScalar(2); scene.add(g); return g;
   };
   const drone = mk(false), ghost = mk(true);
@@ -166,11 +168,7 @@ globalThis.makeWorld = canvas => {
   // ---------- the mountain ----------
   // A density field: a peak inside the loop, a buttress across every gap, layered noise, then the openings and
   // the flight path carved out of it. Meshed with surface nets, so arches and tunnels are real holes.
-  const V = 32, vol = Float32Array.from({ length: V ** 3 }, () => rnd.u()), n3 = (x, y, z) => { const i = Math.floor(x), j = Math.floor(y), k = Math.floor(z); let u = x - i, v = y - j, w = z - k; u *= u * (3 - 2 * u); v *= v * (3 - 2 * v); w *= w * (3 - 2 * w); const a = i & 31, b = a + 1 & 31, c = (j & 31) * V, d = (j + 1 & 31) * V, e = (k & 31) * V * V, f = (k + 1 & 31) * V * V; return ((vol[a + c + e] * (1 - u) + vol[b + c + e] * u) * (1 - v) + (vol[a + d + e] * (1 - u) + vol[b + d + e] * u) * v) * (1 - w) + ((vol[a + c + f] * (1 - u) + vol[b + c + f] * u) * (1 - v) + (vol[a + d + f] * (1 - u) + vol[b + d + f] * u) * v) * w; };
-  const S0 = 0.42; let F = null, rockMesh = null, rockKey = '';
-  const rockAt = (x, y, z) => { if (!F) return -9; x = (x - F.x) / S0; y = (y - F.y) / S0; z = (z - F.z) / S0; const i = Math.floor(x), j = Math.floor(y), k = Math.floor(z), { nx, ny, f } = F, L = nx * ny; if (i < 0 || j < 0 || k < 0 || i >= nx - 1 || j >= ny - 1 || k >= F.nz - 1) return -9; const u = x - i, v = y - j, w = z - k, q = i + j * nx + k * L, m = (a, b, t) => a + (b - a) * t; return m(m(m(f[q], f[q + 1], u), m(f[q + nx], f[q + nx + 1], u), v), m(m(f[q + L], f[q + L + 1], u), m(f[q + L + nx], f[q + L + nx + 1], u), v), w); };
   // opening shapes: half-width, half-height, and whether it stands on the ground. All clear the 2 m square the referee scores.
-  const KIND = [[2.5, 2.3, 1], [1.7, 3.5, 0], [2.3, 1.9, 0], [2.0, 2.9, 1], [2.9, 2.0, 0]];
   const rockMat = std(0xffffff, 0.88); rockMat.shadowSide = T.DoubleSide; rockMat.onBeforeCompile = s => {
     Object.assign(s.uniforms, { uRock: { value: rockT }, uRip: { value: ripT } });
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute float occ;varying vec3 wp,wn;varying float vO;').replace('#include <begin_vertex>', '#include <begin_vertex>\nwp=position;wn=normal;vO=occ;');
@@ -178,34 +176,9 @@ globalThis.makeWorld = canvas => {
       .replace('#include <normal_fragment_maps>', `{vec3 N=normalize(wn),g,g2;float h,h2,k,k2;rockTex(wp*.17,N,g,h,h2);rockTex(wp*vec3(.05,.05,.09),N,g2,k,k2);N=normalize(N-g*.62-g2*.45);normal=normalize((viewMatrix*vec4(N,0.)).xyz);diffuseColor.rgb=rockCol(wp,h*.6+k*.4,h2,N.z);diffuseColor.rgb*=mix(1.,.72+.28*smoothstep(-.3,1.2,wp.z),.8);}`)
       .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\nreflectedLight.indirectDiffuse*=vO;reflectedLight.indirectSpecular*=vO*vO;');
   };
+  let F = null, rockMesh = null; const rockAt = (x, y, z) => F ? F.at(x, y, z) : -9;
   const carve = race => {
-    const c = race.course, gs = c.gates, key = [c.id, c.id === 'random' ? race.cfg.seed : 0, race.cfg.laps, race.cfg.pace].join(); if (key === rockKey) return; rockKey = key; const line = G.plan(c, race.cfg.laps, race.cfg.pace, key); // the rock never moves: lessons change the path through it, not the mountain
-    const rn = new G.m.Rng(gs.length * 31 + Math.round(gs[0].p[0] * 7 + gs[1].p[1] * 13) + 400), n = gs.length, loop = [];
-    for (let i = 0; i < n; i++) for (let k = 0; k < 14; k++) { const t = k / 14, P = [-1, 0, 1, 2].map(j => gs[(i + j + n) % n].p), cr = a => 0.5 * (2 * P[1][a] + (P[2][a] - P[0][a]) * t + (2 * P[0][a] - 5 * P[1][a] + 4 * P[2][a] - P[3][a]) * t * t + (3 * P[1][a] - P[0][a] - 3 * P[2][a] + P[3][a]) * t ** 3); loop.push([cr(0), cr(1)]); }
-    const inside = (x, y) => { let d = 1e9, on = false; for (let i = 0, j = loop.length - 1; i < loop.length; j = i++) { const [ax, ay] = loop[j], [bx, by] = loop[i], ex = bx - ax, ey = by - ay, t = clamp(((x - ax) * ex + (y - ay) * ey) / (ex * ex + ey * ey), 0, 1); d = Math.min(d, (x - ax - t * ex) ** 2 + (y - ay - t * ey) ** 2); if (ay > y !== by > y && x < (bx - ax) * (y - ay) / (by - ay) + ax) on = !on; } return Math.sqrt(d) * (on ? 1 : -1); };
-    const xs = gs.map(g => g.p[0]), ys = gs.map(g => g.p[1]), top = Math.max(...gs.map(g => g.p[2])), x0 = Math.min(...xs) - 15, y0 = Math.min(...ys) - 15, z0 = -5, nx = Math.ceil((Math.max(...xs) + 15 - x0) / S0), ny = Math.ceil((Math.max(...ys) + 15 - y0) / S0), peak = 15 + top * 0.8, nz = Math.ceil((peak * 1.7 + 8 - z0) / S0), L = nx * ny, f = new Float32Array(L * nz), cut = new Float32Array(L * nz).fill(9);
-    // clearance along the real trajectory: tight at the gaps, roomy between them
-    const clear = (p, R) => { const r = R + 1.4, a = Math.max(0, Math.ceil((p[0] - r - x0) / S0)), b = Math.min(nx - 1, Math.floor((p[0] + r - x0) / S0)), c0 = Math.max(0, Math.ceil((p[1] - r - y0) / S0)), d = Math.min(ny - 1, Math.floor((p[1] + r - y0) / S0)), e = Math.max(0, Math.ceil((p[2] - r - z0) / S0)), g = Math.min(nz - 1, Math.floor((p[2] + r - z0) / S0)); for (let k = e; k <= g; k++) for (let j = c0; j <= d; j++) for (let i = a; i <= b; i++) { const q = i + j * nx + k * L, D = Math.sqrt((x0 + i * S0 - p[0]) ** 2 + (y0 + j * S0 - p[1]) ** 2 + (z0 + k * S0 - p[2]) ** 2) - R; if (D < cut[q]) cut[q] = D; } };
-    let last = [1e9, 0, 0]; for (let i = 0; i <= 2400; i++) { const p = line.at(line.total * i / 2400).p; if (norm(sub(p, last)) < 0.35) continue; last = p; const d = Math.min(...gs.map(g => norm(sub(g.p, p)))); clear(p, 1.6 + 1.5 * ss(2.5, 7, d)); }
-    for (const z of [0.5, 2.5, 5, 8, 12]) clear([c.start[0], c.start[1], z], 4.2);
-    const fins = gs.map((g, i) => { const out = inside(g.p[0] + 3 * g.l[0], g.p[1] + 3 * g.l[1]) < inside(g.p[0] - 3 * g.l[0], g.p[1] - 3 * g.l[1]) ? 1 : -1, [rx, rz, gr] = KIND[(i * 3 + 1 + (n % 2)) % 5]; return { p: g.p, n: g.n, l: g.l, out, rx, rz, gr: gr && g.p[2] < 4.6, top: g.p[2] + rz + 2.6 + 3.2 * rn.u(), len: 5.5 + 5 * rn.u(), t: 1.35 + 0.8 * rn.u(), lean: 0.12 * (rn.u() - 0.5) }; });
-    const smax = (a, b, k) => { const h = Math.max(k - Math.abs(a - b), 0) / k; return Math.max(a, b) + h * h * k * 0.25; };
-    const col2 = new Float32Array(L); let far = 1; for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) { const d = col2[i + j * nx] = inside(x0 + i * S0, y0 + j * S0); far = Math.max(far, d); }
-    for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
-      const x = x0 + i * S0, y = y0 + j * S0, d = col2[i + j * nx], e = d / far, hill = d < -1 ? -5 : -5 + 9 * ss(-1, 2.5, d) + peak * clamp((e - 0.1) / 0.9, 0, 1) ** 1.05 * (0.62 + 1.0 * (1 - Math.abs(2 * n3((0.82 * x + 0.57 * y) / 13 + 3, (0.82 * y - 0.57 * x) / 8 + 6, 1.5) - 1)) ** 1.6), near = fins.filter(q => Math.abs((x - q.p[0]) * q.n[0] + (y - q.p[1]) * q.n[1]) < 6 && Math.abs((x - q.p[0]) * q.l[0] + (y - q.p[1]) * q.l[1]) < 17);
-      const edge = i < 2 || j < 2 || i > nx - 3 || j > ny - 3;
-      for (let k = 0; k < nz; k++) {
-        const q = i + j * nx + k * L, z = z0 + k * S0; if (edge || k > nz - 3) { f[q] = -3; continue; }
-        let v = (hill - z) * 0.55, hole = 9; if (v < -9 && !near.length) { f[q] = -3; continue; }
-        const big = n3(x / 7.5, y / 7.5, z / 10) - 0.5, mid = 1 - Math.abs(2 * n3(x / 3.6 + 9, y / 3.6, z / 5.2) - 1), sm = n3(x / 1.35, y / 1.35 + 5, z / 1.5) - 0.5, zz = z + 1.6 * big + 0.06 * x, led = n3(zz / 1.5, 4.5, 7.5) - 0.5;
-        for (const b of near) { const u = (x - b.p[0]) * b.n[0] + (y - b.p[1]) * b.n[1] + b.lean * (z - b.p[2]), w = (x - b.p[0]) * b.l[0] + (y - b.p[1]) * b.l[1], o = w * b.out, T1 = o < 0 ? b.top - o * 1.15 : b.top * (1 - 0.92 * ss(b.rx + 0.8, b.len + 2, o)), th = b.t * (1.55 - 0.7 * clamp(z / b.top, 0, 1)) + 0.16 * Math.max(0, -o);
-          v = smax(v, Math.min(th - Math.abs(u), (T1 - z) * 0.75, b.len + 2 - o, o + 15), 1.8);
-          if (Math.abs(u) < 5) { let dz = z - b.p[2]; if (b.gr && dz < 0) dz = 0; const flare = 1 + 0.10 * Math.abs(u); hole = Math.min(hole, (Math.hypot(w / (b.rx * flare), dz / (b.rz * flare)) - 1) * Math.min(b.rx, b.rz) + 0.55 * (n3(w / 1.6 + b.p[0], z / 1.6, u / 3 + 8) - 0.35)); } }
-        v += 2.3 * big + 0.95 * (mid - 0.55) + 0.5 * sm + 0.85 * led;
-        f[q] = Math.max(-3, Math.min(v, hole, cut[q] + 0.3 * sm, 4));
-      }
-    }
-    F = { x: x0, y: y0, z: z0, nx, ny, nz, f };
+    const R = G.mountain(race.course, race.cfg.laps, race.cfg.pace, race.cfg.seed); if (R === F) return; F = R; const { cell: S0, x: x0, y: y0, z: z0, nx, ny, nz, f } = R, L = nx * ny;
     // surface nets
     const id = new Int32Array(L * nz).fill(-1), P = [], X = [], co = [0, 1, nx, nx + 1, L, L + 1, L + nx, L + nx + 1], ed = [[0, 1], [2, 3], [4, 5], [6, 7], [0, 2], [1, 3], [4, 6], [5, 7], [0, 4], [1, 5], [2, 6], [3, 7]];
     for (let k = 0; k < nz - 1; k++) for (let j = 0; j < ny - 1; j++) for (let i = 0; i < nx - 1; i++) { const q = i + j * nx + k * L; let m = 0; for (let a = 0; a < 8; a++) if (f[q + co[a]] > 0) m |= 1 << a; if (!m || m === 255) continue; let sx = 0, sy = 0, sz = 0, c1 = 0; for (const [a, b] of ed) { if ((m >> a & 1) === (m >> b & 1)) continue; const A = f[q + co[a]], t = A / (A - f[q + co[b]]); sx += (a & 1) + t * ((b & 1) - (a & 1)); sy += (a >> 1 & 1) + t * ((b >> 1 & 1) - (a >> 1 & 1)); sz += (a >> 2) + t * ((b >> 2) - (a >> 2)); c1++; } id[q] = P.length / 3; P.push(x0 + (i + sx / c1) * S0, y0 + (j + sy / c1) * S0, z0 + (k + sz / c1) * S0); }
@@ -219,8 +192,18 @@ globalThis.makeWorld = canvas => {
   const rims = race => race.course.gates.map(g => { const M = 96, R = []; for (let i = 0; i < M; i++) { const a = i / M * 2 * Math.PI, c = Math.cos(a), s = Math.sin(a); let r = 1.1; while (r < 4.6) { const x = g.p[0] + g.l[0] * c * r, y = g.p[1] + g.l[1] * c * r, z = g.p[2] + s * r; if (rockAt(x, y, z) > -0.05 || z < H(x, y) + 0.06) break; r += 0.05; } R.push(r - 0.03); }
     const pt = R.map((_, i) => { let r = 0; for (let k = -2; k <= 2; k++) r += R[(i + k + M) % M] / 5; r = Math.min(r, R[i] + 0.02); const a = i / M * 2 * Math.PI; return new T.Vector3(g.p[0] + g.l[0] * Math.cos(a) * r, g.p[1] + g.l[1] * Math.cos(a) * r, g.p[2] + Math.sin(a) * r); }); return new T.TubeGeometry(new T.CatmullRomCurve3(pt, true), 240, 0.022, 6, true); });
   makeWorld.rockAt = rockAt;
+  // dust and chips thrown off by a strike
+  const dust = Array.from({ length: 10 }, () => { const m = new T.SpriteMaterial({ map: puff, color: new T.Color(0.62, 0.52, 0.42), transparent: true, opacity: 0, depthWrite: false }), o = new T.Sprite(m); o.visible = false; scene.add(o); return { o, m, t: 9, v: [0, 0, 0], k: 1 }; });
+  const chips = new T.InstancedMesh(new T.TetrahedronGeometry(0.018), std(0x8a7462, 0.95), 48); chips.frustumCulled = false; chips.count = 0; scene.add(chips); let bits = [], seen = 0;
+  const burst = h => { const k = clamp(h.speed / 8, 0.12, 1); for (let j = 0; j < 2 + 2 * k; j++) { const d = dust.reduce((a, b) => b.t > a.t ? b : a); Object.assign(d, { t: 0, k, v: [rnd.n() * 0.8 * k, rnd.n() * 0.8 * k, 0.3 + rnd.u() * 0.7 * k] }); d.o.position.set(...h.p); d.m.rotation = rnd.u() * 6; } for (let j = 0; j < 22 * k; j++) bits.push({ p: h.p.slice(), v: [rnd.n() * 2.2 * k, rnd.n() * 2.2 * k, 1 + rnd.n() * 1.6 * k], t: 0, s: 0.4 + rnd.u() }); bits = bits.slice(-48); };
+  const damage = (hull, dt) => {
+    const M = hull ? hull.marks : []; uMark.mC.value = M.length; M.forEach((m, i) => { uMark.mA.value[i].set(...m.a, m.w); uMark.mB.value[i].set(...m.b, m.k); uMark.mN.value[i].set(...m.n); });
+    const H1 = hull ? hull.hits : []; if (H1.length < seen) { seen = 0; bits = []; for (const d of dust) d.t = 9; } while (seen < H1.length) burst(H1[seen++]);
+    for (const d of dust) { d.t += dt; const u = d.t / 1.6; d.o.visible = u < 1; if (u >= 1) continue; const s = (0.25 + 1.5 * Math.sqrt(u)) * (0.4 + 0.8 * d.k); d.o.scale.set(s, s, 1); d.m.opacity = 0.55 * (0.4 + 0.6 * d.k) * (1 - u) ** 1.6; for (let j = 0; j < 3; j++) d.o.position.setComponent(j, d.o.position.getComponent(j) + d.v[j] * dt * (1 - u)); }
+    bits = bits.filter(b => (b.t += dt) < 1.8); bits.forEach((b, i) => { b.v[2] -= 9.8 * dt; for (let j = 0; j < 3; j++) b.p[j] += b.v[j] * dt; const f = Math.max(H(b.p[0], b.p[1]), -9); if (b.p[2] < f) { b.p[2] = f; b.v = [0, 0, 0]; } const o = o4; o.position.set(...b.p); o.rotation.set(b.t * 9 * b.s, b.t * 7, 0); o.scale.setScalar(b.s * (1 - b.t / 1.8)); o.updateMatrix(); chips.setMatrixAt(i, o.matrix); }); chips.count = bits.length; chips.instanceMatrix.needsUpdate = true;
+  }, o4 = new T.Object3D();
 
-  let gates = [], off = null, yaw = 0, pitch = 0, orbit = 0, sx = 0, sy = 0, dist = 1, clock = 0, drag = null, res = 1, slow = 0, near = 1;
+  let gates = [], off = null, yaw = 0, pitch = 0, orbit = 0, sx = 0, sy = 0, dist = 1, clock = 0, drag = null, res = 1, slow = 0, near = 1, spinK = 1, down = 0, turn = 0;
   // ---------- film: glare, light shafts, tone curve, grain ----------
   const post = (() => {
     const half = { type: T.HalfFloatType, format: T.RGBAFormat, minFilter: T.LinearFilter, magFilter: T.LinearFilter }, gl2 = r.capabilities.isWebGL2, main = gl2 ? new T.WebGLMultisampleRenderTarget(4, 4, half) : new T.WebGLRenderTarget(4, 4, half); if (gl2) main.samples = 4;
@@ -248,7 +231,7 @@ globalThis.makeWorld = canvas => {
   for (const x of ['pointerup', 'pointercancel']) canvas.addEventListener(x, () => { drag = null; });
 
   const load = race => {
-    for (const g of gates) scene.remove(g.o); off = null; yaw = pitch = 0;
+    for (const g of gates) scene.remove(g.o); off = null; yaw = pitch = down = turn = 0;
     carve(race); gates = rims(race).map((g, i) => { const m = new T.MeshBasicMaterial({ transparent: true, fog: true }), o = new T.Group(); o.add(new T.Mesh(g, m)); o.position.set(0, 0, 0); scene.add(o); return { o, m, p: race.course.gates[i].p }; });
     plan(Array.from({ length: 1600 }, (_, i) => race.traj.at(race.traj.total * i / 1599).p), race.cfg.lessons?.aim.some(a => Math.hypot(...a) > 0.1) ? 0.5 : 0); const s = race.course.start; pad.position.set(s[0], s[1], -2.09); padR.position.set(s[0], s[1], -0.075);
   };
@@ -265,11 +248,13 @@ globalThis.makeWorld = canvas => {
     const k = 1 - Math.exp(-Math.min(0.1, spin) * 5), narrow = Math.max(1, 1.45 / ((w - free.r) / Math.max(200, h - free.b))); sx += (free.r / 2 - sx) * k; sy += (free.b / 2 - sy) * k; dist += (narrow - dist) * k;
     if (view === 'fpv') { cam.clearViewOffset(); const R = G.m.rotm(race.quad.q), c = Math.cos(0.35), s = Math.sin(0.35), f = [0, 1, 2].map(i => R[3 * i] * c + R[3 * i + 2] * s); cam.fov = 92; cam.up.set(...[0, 1, 2].map(i => R[3 * i + 2] * c - R[3 * i] * s)); cam.position.set(...p.map((x, i) => x + 0.15 * f[i])); cam.lookAt(v.set(...p.map((x, i) => x + 5 * f[i]))); }
     else if (wide) { if (!drag) orbit += tick * 0.01 * (view === 'brief' && !race.calm); const top = view === 'over', a = (top ? -2.6 : -2.72) + orbit + yaw, el = Math.max(0.03, (top ? 0.62 : 0.13) + pitch), R = (top ? 66 : 74) * Math.min(1.7, dist); cam.fov = top ? 44 : 40; cam.up.set(0, 0, 1); cam.position.set(R * Math.cos(a) * Math.cos(el), R * Math.sin(a) * Math.cos(el), R * Math.sin(el)); cam.position.z = Math.max(cam.position.z, H(cam.position.x, cam.position.y) + 3); cam.lookAt(0, 0, top ? 2 : 10.5); }
-    else { const a = (race.yawRef ?? race.course.yaw) + yaw, el = Math.max(-0.1, 0.13 + pitch), D = 2.5 * Math.min(1.35, dist); v.set(-D * Math.cos(a) * Math.cos(el), -D * Math.sin(a) * Math.cos(el), D * Math.sin(el)); off = off ? off.lerp(v, 1 - Math.exp(-dt * 5)) : v.clone(); if (drag) off.copy(v); cam.fov = 58; cam.up.set(0, 0, 1); let f = 1; { const L = off.length(); for (let d = 0.7; d < L + 0.4; d += 0.12) if (rockAt(p[0] + off.x / L * d, p[1] + off.y / L * d, p[2] + off.z / L * d) > -0.3) { f = Math.max(0.3, (d - 0.35) / L); break; } } near += (Math.min(1, f) - near) * (f < near ? 1 : 1 - Math.exp(-dt * 3)); cam.position.set(...p).addScaledVector(off, near); cam.position.z = Math.max(0.35, cam.position.z); cam.lookAt(p[0] + 1.6 * Math.cos(a), p[1] + 1.6 * Math.sin(a), p[2] + 0.45); }
+    else { const hl = race.hull, look = hl && hl.hits.length && (race.done || hl.phase === 'rest' || hl.phase === 'right' || (hl.phase === 'fall' && race.t - hl.since > 0.8)); down += ((look ? 1 : 0) - down) * (1 - Math.exp(-tick * 2)); turn = look ? turn + tick * 0.16 : turn * Math.exp(-tick * 2); // once it lies still, move in and circle so the damage can be seen
+      const a = (race.yawRef ?? race.course.yaw) + yaw + turn, el = Math.max(-0.1, 0.13 + 0.42 * down + pitch), D = (2.5 - 0.95 * down) * Math.min(1.35 + 0.4 * down, dist); v.set(-D * Math.cos(a) * Math.cos(el), -D * Math.sin(a) * Math.cos(el), D * Math.sin(el)); off = off ? off.lerp(v, 1 - Math.exp(-(look ? tick : dt) * 5)) : v.clone(); if (drag) off.copy(v); cam.fov = 58; cam.up.set(0, 0, 1); let f = 1; { const L = off.length(); for (let d = 0.7; d < L + 0.4; d += 0.12) if (rockAt(p[0] + off.x / L * d, p[1] + off.y / L * d, p[2] + off.z / L * d) > -0.3) { f = Math.max(0.3, (d - 0.35) / L); break; } } near += (Math.min(1, f) - near) * (f < near ? 1 : 1 - Math.exp(-dt * 3)); cam.position.set(...p).addScaledVector(off, near); cam.position.z = Math.max(down > 0.02 ? H(cam.position.x, cam.position.y) + 0.25 : 0.35, cam.position.z); { const f = 1.6 * (1 - down); cam.lookAt(p[0] + f * Math.cos(a), p[1] + f * Math.sin(a), p[2] + 0.45 * (1 - down)); } }
     if (view !== 'fpv') cam.setViewOffset(w, h, sx, sy, w, h); cam.updateProjectionMatrix(); cam.updateMatrixWorld();
     const wd = race.t && race.windModel.now ? race.windModel.now : [race.cfg.wind * Math.cos(race.cfg.windDir), race.cfg.wind * Math.sin(race.cfg.windDir), 0], ws = Math.hypot(wd[0], wd[1]); clock += tick; uT.value = clock; uW.value.set(race.cfg.wind * Math.cos(race.cfg.windDir), race.cfg.wind * Math.sin(race.cfg.windDir));
     const c = cam.position; grains.forEach((s, i) => { for (let j = 0; j < 3; j++) { s[j] += wd[j] * tick; if (j < 2) { while (s[j] < c.getComponent(j) - 22) s[j] += 44; while (s[j] > c.getComponent(j) + 22) s[j] -= 44; } } if (s[2] > 7 || s[2] < -2.6) s[2] = -2 + 7 * rnd.u() * rnd.u(); S.a.set([s[0], s[1], s[2], s[0] + wd[0] * 0.05, s[1] + wd[1] * 0.05, s[2] + wd[2] * 0.05], i * 6); }); S.g.attributes.position.needsUpdate = true; S.g.setDrawRange(0, ws < 0.5 ? 0 : 2 * Math.round(NS * Math.min(1, 0.25 + ws / 14)));
-    { const sp = ss(0, 1.5, race.t), o = ss(0.55, 0.95, sp); for (const { rotation, userData: u } of props) { rotation.z += dt * (4 + 93 * sp) * u.s; u.d.visible = o > 0; u.d.material.opacity = o; u.b.material.opacity = 1 - 0.86 * o; u.b.castShadow = o < 0.5; } }
+    { const sp = ss(0, 1.5, race.t), o = ss(0.55, 0.95, sp); const hull = race.hull, off = hull && (hull.phase === 'fall' || hull.phase === 'rest'); damage(hull, dt); spinK += ((off ? 0 : 1) - spinK) * (1 - Math.exp(-dt * 5)); if (race.t < 0.1) spinK = 1;
+      props.forEach((g, i) => { const u = g.userData, dead = hull && !hull.motor[i], wear = hull ? hull.wear[i] : 0, snapped = wear >= G.hull.snap, q = dead ? 0 : spinK, k = o * (q > 0.6 ? (q - 0.6) / 0.4 : 0), len = snapped ? 0.44 : 1 - 0.12 * wear; g.rotation.z += dt * (4 + 93 * sp) * q * u.s; u.b.scale.set(len, u.s * (snapped ? 0.8 : 1), 1); u.d.scale.setScalar(len); u.d.visible = k > 0; u.d.material.opacity = k * (snapped ? 0.6 : 1); u.b.material.opacity = 1 - 0.86 * k; u.b.castShadow = k < 0.5; g.rotation.x = snapped ? 0.10 : 0.05 * wear; }); }
     for (const q of veils) { for (let j = 0; j < 2; j++) { q.p[j] += wd[j] * tick * q.v; const e = c.getComponent(j); while (q.p[j] < e - 80) q.p[j] += 160; while (q.p[j] > e + 80) q.p[j] -= 160; } const d = Math.hypot(q.p[0] - c.x, q.p[1] - c.y); q.o.position.set(q.p[0], q.p[1], H(q.p[0], q.p[1]) + q.z); q.m.opacity = q.a * ss(9, 26, d) * (1 - ss(60, 80, d)) * Math.min(1, ws / 7); }
     post.run();
   };

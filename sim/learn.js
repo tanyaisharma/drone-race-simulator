@@ -15,7 +15,7 @@ const way = ([l, z]) => list([[Math.abs(l), l > 0 ? 'left' : 'right'], [Math.abs
 // The gate passages that failed, each with the miss [left, up] in metres and its cause: 'lost' if the drone's own idea
 // of its position accounts for most of the miss, 'pushed' if it knew it was off its line, 'ground' if it never got there.
 G.debrief = race => {
-  const bad = race.results.filter(r => !r.ok).map(r => r.gate); if (race.outcome === 'crash' && !bad.includes(race.next)) bad.push(race.next);
+  const bad = race.results.filter(r => !r.ok).map(r => r.gate); const down = race.hull?.hits.length ? race.hull.cause().gate : race.next; if (race.outcome === 'crash' && !bad.includes(down)) bad.push(down);
   return bad.filter(k => k < race.total).map(k => {
     const c = race.cross[k]; if (!c) return { k, miss: null, cause: race.outcome === 'crash' && race.hitGate === undefined ? 'ground' : 'pushed' };
     const d = Math.hypot(...c.miss) || 1, share = -(c.nav[0] * c.miss[0] + c.nav[1] * c.miss[1]) / d; // how much of the miss the estimate explains
@@ -40,7 +40,7 @@ G.learn = (race, old) => {
     const at = `gate ${f.k % n + 1}`, go = [], d = aim[f.k].map((x, i) => x - (was[f.k]?.[i] || 0));
     if (Math.abs(d[0]) >= 0.1) go.push(`aim ${Math.abs(d[0]).toFixed(1)} m further ${d[0] > 0 ? 'left' : 'right'}`); if (Math.abs(d[1]) >= 0.1) go.push(`aim ${Math.abs(d[1]).toFixed(1)} m ${d[1] > 0 ? 'higher' : 'lower'}`);
     if (f.cause !== 'lost') go.push('slow down there');
-    note = (f.miss ? `It reached ${at} ${way(f.miss)}, because it ${f.cause === 'lost' ? 'misjudged where it was' : 'was pushed off its line'}.` : `It never reached ${at}.`) + (go.length ? ` Next time it will ${list(go)}.` : '');
+    note = (f.miss ? `It ${race.cross[f.k].hit ? `hit the rock on the way to ${at}, ${way(f.miss)} of its line` : `reached ${at} ${way(f.miss)}`}, because it ${f.cause === 'lost' ? 'misjudged where it was' : 'was pushed off its line'}.` : `It never reached ${at}.`) + (go.length ? ` Next time it will ${list(go)}.` : '');
   }
   const out = { aim, care, note }; out.id = JSON.stringify([aim.map(a => a.map(x => +x.toFixed(3))), care.map(x => +x.toFixed(3))]); // same id, same path
   return out;
@@ -58,7 +58,7 @@ G.attempts = (cfg, lessons = null, tries = L.tries) => {
   const runs = [];
   for (let i = 0; i < tries; i++) {
     const race = new G.Race({ ...cfg, lessons }), r = race.run(); runs.push({ ...r, lessons });
-    if (r.outcome === 'clean') break;
+    if (r.outcome === 'clean' || r.outcome === 'scraped') break;
     lessons = G.learn(race, lessons); runs[i].note = lessons.note;
   }
   return { runs, lessons };

@@ -17,7 +17,7 @@ class Quad {
     this.p = pos.slice(); this.v = [0, 0, 0]; this.q = G.m.qyaw(yaw); this.w = [0, 0, 0];
     this.f = [0, 0, 0, 0];
     this.scale = P.ms.map(() => 1 + 0.03 * clamp(rng.n(), -2, 2)); // motors never match the datasheet
-    this.dv = [0, 0, 0]; this.dn = 0; this.sf = [0, 0, G.g]; this.crash = null; this.pad = pos[2];
+    this.dv = [0, 0, 0]; this.dn = 0; this.sf = [0, 0, G.g]; this.crash = null; this.pad = pos[2]; this.free = false; // free: the ground is handled by damage.js
   }
   deriv(s, wind) {
     const f = s.f, R = rotm(s.q), T = f[0] + f[1] + f[2] + f[3];
@@ -39,7 +39,7 @@ class Quad {
     const mix = key => a[key].map((x, i) => (x + 2 * b[key][i] + 2 * c[key][i] + d[key][i]) / 6);
     this.p = add(this.p, mul(mix('p'), dt)); this.v = add(this.v, mul(mix('v'), dt)); this.w = add(this.w, mul(mix('w'), dt));
     this.q = qnorm(this.q.map((x, i) => x + mix('q')[i] * dt));
-    if (this.p[2] <= this.pad && this.v[2] <= 0) { // resting on the pad, or hitting the ground
+    if (!this.free && this.p[2] <= this.pad && this.v[2] <= 0) { // resting on the pad, or hitting the ground
       if (norm(this.v) > 2) this.crash = 'hit the ground';
       this.p[2] = this.pad; this.v = [0, 0, 0]; this.w = [0, 0, 0];
     }

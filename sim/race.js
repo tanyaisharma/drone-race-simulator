@@ -16,6 +16,8 @@ class Race {
     this.quad = new G.Quad(this.course.start, this.course.yaw, new Rng(c.seed * 7 + 1));
     this.windModel = new G.Wind(c, new Rng(c.seed * 7 + 2));
     this.sensors = new G.Sensors({ ...c, noise: c.noise * c.surprise }, new Rng(c.seed * 7 + 3));
+    this.hull = c.rock && G.Hull ? new G.Hull(this, c.rock(this)) : null; // only when there is something solid to hit
+    if (this.hull) this.plain = G.plan(this.course, c.laps, c.pace, key);
     this.useFilter(c.nav);
     this.ctl = new G.Controller();
     this.k = 0; this.t = 0; this.s = 0; this.rate = 1; this.next = 0; this.total = c.laps * this.course.gates.length;
@@ -41,9 +43,9 @@ class Race {
     const c = this.cfg, q = this.quad, e = this.ekf, k = this.k++, prev = q.p;
     const flying = this.t >= HOLD;
     const wind = this.windModel.step(DT, q.p, q.v);
-    q.step(this.ctl.cmd, wind, DT); this.t += DT;
+    q.step(this.ctl.cmd, wind, DT); this.t += DT; const hull = this.hull; if (hull) { hull.step(q, this.t); if (this.done) return; }
     if (k % 2 === 0) { // 250 Hz flight software
-      const dt = 2 * DT, imu = this.sensors.imu(q, dt); e.predict(imu, dt);
+      const dt = 2 * DT, imu = hull ? hull.jolt(this.sensors.imu(q, dt)) : this.sensors.imu(q, dt); e.predict(imu, dt);
       if (!flying && k % 20 === 4) e.onPad(this.course.start);
       if (c.baro && k % 20 === 0) e.baro(this.sensors.baro(q), this.t);
       if (c.mag && k % 20 === 10) e.mag(this.sensors.mag(q), this.t);
@@ -55,7 +57,7 @@ class Race {
         const z = this.sensors.gps(q, 50 * DT);
         if (c.gps) { this.lastGps = z; e.gps(z, this.t); const d = norm(sub(z.p, q.p)); this.sum.gps += d * d; this.sum.ng++; }
       }
-      if (c.camera && k % 16 === 0) { // about 31 Hz, looking for the next two gates
+      if (c.camera && k % 16 === 0 && !(hull && !hull.lens)) { // about 31 Hz, looking for the next two gates
         this.seen = [];
         for (let i = this.next; i < Math.min(this.next + 2, this.total); i++) {
           const g = this.gate(i), z = this.sensors.camera(q, g);
@@ -63,6 +65,9 @@ class Race {
         }
       }
       const est = this.est = this.estimate();
+      if (hull && hull.phase !== 'fly') { // fallen, or climbing back to its line: the race plan waits
+        const ref = hull.guide(est, this.t, dt); if (ref) { this.ref = ref; this.ctl.step(est, ref, this.yawRef, dt, true); } else this.ctl.cmd = [0, 0, 0, 0];
+      } else {
       // Reference governor: if the drone falls behind along the line, the plan waits for it.
       const r0 = this.traj.at(this.s), sp = norm(r0.v), along = sp > 1 ? dot(sub(r0.p, est.p), r0.v) / sp : 0;
       const want = clamp(1 - 0.45 * Math.max(0, along - 0.4), 0.35, 1);
@@ -72,13 +77,14 @@ class Race {
       this.ref = { p: r.p, v: r.v.map(x => x * rate), a: r.a.map((x, i) => x * rate * rate + r.v[i] * dr / dt), j: r.j.map(x => x * rate ** 3), i: r.i };
       const d = sub(look.p, r.p); // look into the turn so the camera finds the next gate early
       this.yawRef = Math.hypot(d[0], d[1]) > 0.8 ? Math.atan2(d[1], d[0]) : this.yawRef ?? this.course.yaw;
-      this.ctl.step(est, this.ref, this.yawRef, dt, flying);
+      this.ctl.step(est, this.ref, this.yawRef, dt, flying); }
     }
     this.referee(prev, flying);
     if (flying && k % 10 === 0) this.record(wind);
   }
+  end(o, why) { this.done = true; this.outcome = o; this.why = why; }
   referee(a, flying) {
-    const b = this.quad.p, S = G.gateSize, rad = G.vehicle.radius, end = (o, why) => { this.done = true; this.outcome = o; this.why = why; };
+    const b = this.quad.p, S = G.gateSize, rad = G.vehicle.radius, rock = this.hull, end = (o, why) => this.end(o, why);
     if (this.quad.crash || this.quad.p.some(x => !isFinite(x))) return end('crash', this.quad.crash || 'lost control');
     const gs = this.course.gates;
     for (let i = 0; i < gs.length; i++) {
@@ -86,15 +92,16 @@ class Race {
       if (da * db > 0 || da === db) continue;
       const f = da / (da - db), x = sub([0, 1, 2].map(j => a[j] + f * (b[j] - a[j])), g.p);
       const off = Math.max(Math.abs(dot(x, g.l)), Math.abs(x[2]));
-      if (db > da && this.next < this.total && i === this.next % gs.length && off < 10) {
+      if (db > da && this.next < this.total && i === this.next % gs.length && off < 10 && !this.cross[this.next]?.hit) {
         const e = sub(this.est.p, b); this.cross[this.next] = { miss: [dot(x, g.l), x[2]], nav: [dot(e, g.l), e[2]] };
       }
+      if (rock) { if (off < 4 && db > da && this.next < this.total && i === this.next % gs.length) this.score(true, norm(x)); continue; } // no frame: the rock itself is the gate
       if (off > S.inner - rad && off < S.outer + rad) { this.hitGate = i; return end('crash', `clipped gate ${i + 1}`); }
       if (off <= S.inner - rad && db > da && this.next < this.total && i === this.next % gs.length) this.score(true, norm(x));
     }
     // The plan is well past the gate and we never went through it: a miss.
     if (this.next < this.total && this.s > this.traj.gateT[this.next] + 0.8) this.score(false, null);
-    if (this.finish !== null && this.t > this.finish + 1.2) return end(this.results.every(r => r.ok) ? 'clean' : 'missed', `${this.results.filter(r => !r.ok).length} missed`);
+    if (this.finish !== null && this.t > this.finish + 1.2 && (!rock || rock.phase === 'fly')) return end(this.results.every(r => r.ok) ? rock?.hits.length ? 'scraped' : 'clean' : 'missed', `${this.results.filter(r => !r.ok).length} missed`);
     if (this.t > HOLD + 3 * this.traj.total + 10) end('timeout', 'ran out of time');
   }
   score(ok, off) {
@@ -112,7 +119,7 @@ class Race {
   summary() {
     const s = this.sum, r = x => Math.sqrt(x / Math.max(1, s.n));
     return { outcome: this.outcome, why: this.why, time: this.time ?? null, passed: this.results.filter(x => x.ok).length, total: this.total, laps: this.lapTimes,
-      est: r(s.est), trk: r(s.trk), wind: r(s.wind), nees: s.nees === null ? null : s.nees / Math.max(1, s.n), gps: s.ng ? Math.sqrt(s.gps / s.ng) : null, vmax: s.vmax, maxOff: Math.max(0, ...this.results.map(x => x.off || 0)) };
+      est: r(s.est), trk: r(s.trk), wind: r(s.wind), nees: s.nees === null ? null : s.nees / Math.max(1, s.n), gps: s.ng ? Math.sqrt(s.gps / s.ng) : null, vmax: s.vmax, maxOff: Math.max(0, ...this.results.map(x => x.off || 0)), ...(this.hull && { damage: this.hull.state() }) };
   }
 }
 G.Race = Race; G.HOLD = HOLD;

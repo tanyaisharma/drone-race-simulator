@@ -4,7 +4,7 @@ const cfg = { ...G.defaults }, ui = { view: 'brief', test: 'one', cam: 'chase', 
 const live = new Set(['wind', 'gust', 'nav', 'gps', 'camera', 'baro', 'mag', 'radio']);
 const sliders = [['pace', 'Pace', 0.5, 2.2, 0.1, x => x.toFixed(1) + '×'], ['wind', 'Wind', 0, 16, 1, x => x + ' m/s'], ['gust', 'Gusts up to', 0, 14, 1, x => x + ' m/s'], ['noise', 'Sensor noise', 0, 5, 0.5, x => x + '×'], ['surprise', 'Sensors worse than expected', 1, 5, 0.5, x => x === 1 ? 'No' : x + '×']];
 const sensors = [['gps', 'GPS'], ['camera', 'Gap camera'], ['baro', 'Barometer'], ['mag', 'Compass'], ['radio', 'Radio beacons']];
-const presets = { 'Race day': {}, 'Storm': { wind: 14, gust: 12 }, 'Noisy, no camera': { camera: false, noise: 3 }, 'Lost signals': { camera: false, radio: false, noise: 3 }, 'Bad sensors': { surprise: 3 }, 'Raw GPS': { nav: 'raw' }, 'Flat out': { pace: 2.2, wind: 8 } };
+const presets = { 'Race day': {}, 'Storm': { wind: 14, gust: 12 }, 'Noisy, no camera': { camera: false, noise: 3 }, 'Lost signals': { camera: false, radio: false, noise: 5 }, 'Bad sensors': { surprise: 4 }, 'Raw GPS': { nav: 'raw' }, 'Flat out': { pace: 2.2, wind: 8 } };
 let race, world, playing = false, acc = 0, fixes = [], path = [], lastFix = null, last = 0, tick = 0, busy = false;
 // what the drone has learned, the settings it learned under, its failed tries at this race, and when it flies again
 let lessons = null, knows = '', tried = [], next = null; const TRIES = G.learning.tries, settings = seed => JSON.stringify({ ...cfg, seed: seed ? cfg.seed : 0 });
@@ -43,7 +43,7 @@ const restart = go => {
   knows = settings(true); tried = []; fly(go);
 };
 const fly = go => {
-  next = null; race = new G.Race({ ...cfg, lessons: $('learn').checked ? lessons : null }); race.calm = calm; acc = 0; fixes = []; path = []; lastFix = null; playing = go; $('debrief').hidden = true; world?.load(race); world?.scars(tried);
+  next = null; race = new G.Race({ ...cfg, rock: G.rock, lessons: $('learn').checked ? lessons : null }); race.calm = calm; acc = 0; fixes = []; path = []; lastFix = null; playing = go; $('debrief').hidden = true; world?.load(race); world?.scars(tried);
   const g = race.course.gates; let len = 0, a = race.traj.at(race.traj.t0[1]).p, top = 0; const end = race.traj.t0[g.length] + (cfg.laps > 1 ? race.traj.T[g.length] : 0);
   for (let i = 1; i <= 400; i++) { const x = race.traj.at(race.traj.t0[1] + (end - race.traj.t0[1]) * i / 400); len += norm(sub(x.p, a)); a = x.p; top = Math.max(top, norm(x.v)); }
   $('name').textContent = race.course.name;
@@ -53,18 +53,33 @@ const fly = go => {
   $('map').innerHTML = `<path vector-effect="non-scaling-stroke" d="${curve(P.map(p => [+p[0].toFixed(2), +(-p[1]).toFixed(2)]))}"/>${g.map(x => `<circle cx="${x.p[0]}" cy="${-x.p[1]}" r=".9"/>`).join('')}<circle class="me" r="1.7" vector-effect="non-scaling-stroke"/>`;
   show(); hud(); charts();
 };
+// Damage: a plan of the drone with each rotor, the frame and the camera, and one line on what it means
+const list = x => x.length > 1 ? x.slice(0, -1).join(', ') + ' and ' + x[x.length - 1] : x[0], many = (n, w) => `${n} ${w}${n === 1 ? '' : w.endsWith('ch') ? 'es' : 's'}`;
+const harmed = d => { const out = [], N = G.Hull.names, snap = N.filter((_, i) => d.motor[i] && d.lift[i] < 0.1), dead = N.filter((_, i) => !d.motor[i]), worn = N.map((n, i) => [n, d.lift[i]]).filter(([, l]) => l >= 0.1 && l < 0.995);
+  if (d.frame >= 1) out.push('broken frame'); else if (d.frame > 0.15) out.push('cracked frame'); if (dead.length) out.push(`${list(dead)} motor${dead.length > 1 ? 's' : ''} dead`); if (snap.length) out.push(`${list(snap)} blades snapped`); if (worn.length) out.push(worn.length > 2 ? `${worn.length} rotors worn, the weakest at ${(100 * Math.min(...worn.map(x => x[1]))).toFixed(0)}% lift` : worn.map(([n, l]) => `${n} rotor at ${(100 * l).toFixed(0)}% lift`).join(', ')); if (!d.lens) out.push('gap camera broken'); if (d.scratches) out.push(d.scratches >= 24 ? 'scratched all over' : many(d.scratches, 'scratch')); return out; };
+let hurtKey = '';
+const hurt = () => {
+  const h = race.hull, on = h && h.hits.length > 0; $('hurt').hidden = !on; if (!on) { hurtKey = ''; return; } const d = h.state(), key = JSON.stringify([d.lift.map(x => x.toFixed(2)), d.motor, d.lens, d.frame.toFixed(1), d.scratches, h.phase]); if (key === hurtKey) return; hurtKey = key;
+  const [box, txt] = $('hurt').children, L = d.lift, low = Math.min(...L), at = (x, y) => `${(-260 * y).toFixed(1)} ${(-260 * x).toFixed(1)}`, V = G.vehicle;
+  box.innerHTML = L.map((l, i) => { const [x, y] = at(V.mx[i] * 0.092, V.my[i] * 0.092).split(' '); return `<path d="M0 0L${x} ${y}"/><circle class="r ${l < 0.1 ? 'x' : l < 0.995 ? 'w' : ''}" cx="${x}" cy="${y}" r="16"/>`; }).join('') + `<path class="f ${d.frame >= 1 ? 'x' : d.frame > 0.15 ? 'w' : ''}" d="M0 -31C8 -18 8 4 4 32L-4 32C-8 4 -8 -18 0 -31Z"/><circle class="eye ${d.lens ? '' : 'x'}" cx="0" cy="-26" r="2.6"/>` + h.marks.map(m => `<path class="m" d="M${at(m.a[0], m.a[1])}L${at(m.b[0], m.b[1])}"/>`).join('');
+  txt.firstChild.textContent = { fall: 'Going down', rest: h.verdict?.ok ? 'It can take off again' : 'It can’t take off again', right: 'Rolling upright', climb: 'Climbing back' }[h.phase] || (race.done ? 'Damage' : d.flewOn ? 'Flying again' : low < 0.1 ? 'Losing control' : low < 0.75 ? 'Damaged, still flying' : 'Light damage');
+  const w = h.phase === 'rest' && h.verdict ? h.verdict.why : list(harmed(d)) || 'brushed the rock'; txt.lastChild.textContent = w[0].toUpperCase() + w.slice(1) + '.';
+};
 const hud = () => {
+  hurt();
   const q = race.quad, t = Math.max(0, (race.finish ?? race.t) - G.HOLD), w = race.windModel.now || [0, 0, 0];
-  $('r-nav').lastChild.textContent = called[race.cfg.nav]; $('r-try').hidden = !tried.length && !race.cfg.lessons; $('r-try').lastChild.textContent = `${race.done && race.outcome !== 'clean' ? tried.length : tried.length + 1}${race.cfg.lessons ? ', learned' : ''}`; $('r-v').textContent = norm(q.v).toFixed(1); $('r-t').textContent = t.toFixed(1) + ' s'; $('r-g').textContent = `${race.results.filter(x => x.ok).length} of ${race.total}`; $('r-e').textContent = (100 * norm(sub(race.ekf.p, q.p))).toFixed(0) + ' cm'; $('r-w').textContent = Math.hypot(w[0], w[1]).toFixed(1) + ' m/s';
+  $('r-nav').lastChild.textContent = called[race.cfg.nav]; $('r-try').hidden = !tried.length && !race.cfg.lessons; $('r-try').lastChild.textContent = `${race.done && !through(race) ? tried.length : tried.length + 1}${race.cfg.lessons ? ', learned' : ''}`; $('r-v').textContent = norm(q.v).toFixed(1); $('r-t').textContent = t.toFixed(1) + ' s'; $('r-g').textContent = `${race.results.filter(x => x.ok).length} of ${race.total}`; $('r-e').textContent = (100 * norm(sub(race.ekf.p, q.p))).toFixed(0) + ' cm'; $('r-w').textContent = Math.hypot(w[0], w[1]).toFixed(1) + ' m/s';
   $('line').firstChild.style.transform = `scaleX(${Math.min(1, race.s / finishT())})`; race.results.forEach(x => { if (!x.ok) $('line').children[x.gate + 1].classList.add('no'); });
   const me = $('map').lastChild; me.setAttribute('cx', q.p[0]); me.setAttribute('cy', -q.p[1]);
 };
 const say = x => String(x ?? '').replace(/\bgate/g, 'gap').replace(/(gap \d+) (?=\d)/g, '$1, ');
+const through = r => r.outcome === 'clean' || r.outcome === 'scraped';
 const debrief = () => {
   const r = race, why = say(r.why), off = r.results.filter(x => x.off != null).sort((a, b) => b.off - a.off)[0], laps = r.lapTimes.map(x => x.toFixed(2) + ' s').join(', ');
-  $('d-t').textContent = r.outcome === 'clean' ? r.time.toFixed(2) + ' s' : r.outcome === 'crash' ? 'Crashed' : r.outcome === 'missed' ? 'Missed a gap' : 'Timed out';
-  $('d-s').textContent = r.outcome === 'clean' ? `Clean race. ${r.lapTimes.length > 1 ? 'Laps' : 'Lap'} ${laps}. Its widest pass was gap ${off.gate % r.course.gates.length + 1}, ${(off.off * 100).toFixed(0)} cm from centre.` : `The drone ${r.outcome === 'crash' ? (/^clipped/.test(why) ? why : 'went down: ' + why) : r.outcome === 'missed' ? why + ' of ' + r.total + ' gaps' : why} after passing ${r.results.filter(x => x.ok).length} of ${r.total} gaps.`;
-  const n = tried.length, on = $('learn').checked; $('d-l').textContent = r.outcome === 'clean' ? (n ? `It learned from ${n} failed ${n > 1 ? 'tries' : 'try'}.` : '') : !on ? '' : say(lessons?.note) + (next ? ' Flying again shortly.' : r.cfg.nav === 'raw' ? ` Still failing after ${n} tries. Raw GPS is wrong in a different way each time, so there is no steady error to learn.` : ` Still failing after ${n} tries. Fly again to keep learning.`);
+  $('d-t').textContent = through(r) ? r.time.toFixed(2) + ' s' : r.outcome === 'crash' ? 'Crashed' : r.outcome === 'missed' ? 'Missed a gap' : 'Timed out';
+  $('d-s').textContent = through(r) ? `${r.outcome === 'clean' ? 'Clean race.' : `Through every gap, but it touched the rock ${many(r.hull.hits.filter(x => !x.falling).length, 'time')}.`} ${r.lapTimes.length > 1 ? 'Laps' : 'Lap'} ${laps}. Its widest pass was gap ${off.gate % r.course.gates.length + 1}, ${(off.off * 100).toFixed(0)} cm from centre.` : `The drone ${r.outcome === 'crash' ? (/^(clipped|hit the rock)/.test(why) ? why : 'went down: ' + why) : r.outcome === 'missed' ? why + ' of ' + r.total + ' gaps' : why} after passing ${r.results.filter(x => x.ok).length} of ${r.total} gaps.`;
+  { const h = r.hull, d = h.state(), v = h.verdict, x = list(harmed(d)), up = h.falls.find(f => f.verdict?.ok); $('d-d').textContent = !h.hits.length ? '' : (x ? `Damage: ${x}. ` : '') + (r.outcome === 'crash' && v ? `It can’t take off again: ${v.why}.` : up ? `It fell ${up.t.toFixed(0)} s in, but every rotor could still carry its share, so it took off again.` : ''); }
+  const n = tried.length, on = $('learn').checked; $('d-l').textContent = through(r) ? (n ? `It learned from ${n} failed ${n > 1 ? 'tries' : 'try'}.` : '') : !on ? '' : say(lessons?.note) + (next ? ' Flying again shortly.' : r.cfg.nav === 'raw' ? ` Still failing after ${n} tries. Raw GPS is wrong in a different way each time, so there is no steady error to learn.` : ` Still failing after ${n} tries. Fly again to keep learning.`);
   $('debrief').hidden = false;
 };
 
@@ -93,27 +108,27 @@ let job = 0, out = [], ran = { one: '', all: '' };
 const tKey = () => ui.test === 'one' ? settings(false) + $('learn').checked : JSON.stringify({ ...cfg, seed: 0, nav: '' });
 const halt = whole => { job++; if (busy && whole) ran[ui.test] = ''; busy = false; $('t-run').textContent = 'Run again'; }; // whole: start afresh next time
 const bars = () => {
-  const top = Math.max(0.01, ...out.filter(x => x.r.outcome === 'clean').map(x => x.r.est)); $('bars').innerHTML = out.map(({ r, c, n }) => { const won = r.outcome === 'clean', how = `Seed ${c.seed}: ${won ? `clean${n > 1 ? ` on try ${n}` : ''}, ${r.time.toFixed(2)} s` : say(r.why) + (n > 1 ? `, after ${n} tries` : '')}`; return `<button class="${won ? n > 1 ? 'again' : '' : 'no'}" data-s="${c.seed}" aria-label="Fly ${how}" title="${how}"><i style="height:${won ? Math.max(3, r.est / top * 92) : 100}%"></i></button>`; }).join('');
-  const ok = out.filter(x => x.r.outcome === 'clean'), saved = ok.filter(x => x.n > 1).length, t = ok.map(x => x.r.time).sort((a, b) => a - b); $('t-n').textContent = `${ok.length} of ${out.length} clean`;
-  $('t-s').textContent = (saved ? `${ok.length - saved} on the first try, ${saved} after learning from a failed one. ` : '') + (t.length ? `Median race ${t[t.length >> 1].toFixed(2)} s. ` : '') + (out.length ? `Average filter error ${(100 * out.reduce((a, x) => a + x.r.est, 0) / out.length).toFixed(0)} cm.` : 'Flying the current conditions with 40 different seeds.');
-  $('t-k').textContent = `Filter error for each seed, tallest ${(top * 100).toFixed(0)} cm. ${saved ? 'Blue bars learned from a failed try. ' : ''}${ok.length < out.length ? 'Failed races are rust. ' : ''}Pick a bar to watch that race.`;
+  const top = Math.max(0.01, ...out.filter(x => through(x.r)).map(x => x.r.est)); $('bars').innerHTML = out.map(({ r, c, n }) => { const won = through(r), how = `Seed ${c.seed}: ${won ? `${r.outcome === 'clean' ? 'clean' : 'finished with damage'}${n > 1 ? ` on try ${n}` : ''}, ${r.time.toFixed(2)} s` : say(r.why) + (n > 1 ? `, after ${n} tries` : '')}`; return `<button class="${!won ? 'no' : r.outcome === 'scraped' ? 'hurt' : n > 1 ? 'again' : ''}" data-s="${c.seed}" aria-label="Fly ${how}" title="${how}"><i style="height:${won ? Math.max(3, r.est / top * 92) : 100}%"></i></button>`; }).join('');
+  const ok = out.filter(x => through(x.r)), bent = ok.filter(x => x.r.outcome === 'scraped').length, flew = out.reduce((a, x) => a + x.r.damage.flewOn, 0), saved = ok.filter(x => x.n > 1).length, t = ok.map(x => x.r.time).sort((a, b) => a - b); $('t-n').textContent = `${ok.length} of ${out.length} finished`;
+  $('t-s').textContent = (saved ? `${ok.length - saved} on the first try, ${saved} after learning from a failed one. ` : '') + (bent ? `${bent} touched the rock on the way${flew ? `, and it fell and took off again ${flew === 1 ? 'once' : flew + ' times'}` : ''}. ` : '') + (t.length ? `Median race ${t[t.length >> 1].toFixed(2)} s. ` : '') + (out.length ? `Average filter error ${(100 * out.reduce((a, x) => a + x.r.est, 0) / out.length).toFixed(0)} cm.` : 'Flying the current conditions with 40 different seeds.');
+  $('t-k').textContent = `Filter error for each seed, tallest ${(top * 100).toFixed(0)} cm. ${saved ? 'Blue bars learned from a failed try. ' : ''}${bent ? 'Tan bars finished with damage. ' : ''}${ok.length < out.length ? 'Failed races are rust. ' : ''}Pick a bar to watch that race.`;
 };
 const trials = () => {
   const id = ++job, c = { ...cfg }, learn = $('learn').checked; let known = null; out = []; ran.one = tKey(); busy = true; $('t-run').textContent = 'Stop'; bars();
-  const go = () => { if (id !== job) return; const k = { ...c, seed: out.length + 1 }; const from = known, all = learn ? G.attempts(k, known) : { runs: [new G.Race(k).run()], lessons: null }; known = G.carryOver(c, all.lessons); out.push({ c: k, r: all.runs[all.runs.length - 1], n: all.runs.length, from }); bars(); if (out.length < 40) setTimeout(go, 16); else { busy = false; $('t-run').textContent = 'Run again'; } }; setTimeout(go, 60);
+  const go = () => { if (id !== job) return; const k = { ...c, seed: out.length + 1, rock: G.rock }; const from = known, all = learn ? G.attempts(k, known) : { runs: [new G.Race(k).run()], lessons: null }; known = G.carryOver(c, all.lessons); out.push({ c: k, r: all.runs[all.runs.length - 1], n: all.runs.length, from }); bars(); if (out.length < 40) setTimeout(go, 16); else { busy = false; $('t-run').textContent = 'Run again'; } }; setTimeout(go, 60);
 };
 // Every filter flies the same races. One column is one race, so a column shows which filters that weather beat.
 const RACES = 20; let duel = null;
 const versus = () => {
-  const { rows, cells, n } = duel, top = Math.max(0.01, ...Object.values(cells).flat().filter(r => r.outcome === 'clean').map(r => r.est)), F = rows().filter(r => G.filters[r.nav] && r.races), done = n === duel.queue.length;
+  const { rows, cells, n } = duel, top = Math.max(0.01, ...Object.values(cells).flat().filter(through).map(r => r.est)), F = rows().filter(r => G.filters[r.nav] && r.races), done = n === duel.queue.length;
   const best = F.sort((a, b) => b.clean - a.clean || a.err - b.err)[0], tied = F.filter(r => r.clean === best.clean), names = tied.map(r => called[r.nav].toLowerCase());
   $('t-n').textContent = !done ? `Race ${Math.min(RACES, Math.floor(n / rows().length) + 1)} of ${RACES}` : !best.clean ? 'None got through' : tied.length > 1 ? `${tied.length} filters tied` : `${called[best.nav]} leads`;
   $('t-s').textContent = !done ? 'Every filter flies the same course, gusts and sensor faults, one try each.' : !best.clean ? 'No filter flew a clean race in these conditions.' : tied.length > 1 ? `Each had ${best.clean} of ${RACES} clean races. ${called[best.nav]} was closest to its true position, typically ${(100 * best.err).toFixed(0)} cm off.${tied.length === F.length ? ' Worse sensors or stronger wind would separate them.' : ''}` : `${best.clean} of ${RACES} clean races, typically ${(100 * best.err).toFixed(0)} cm from where it thought it was.`;
-  $('t-k').textContent = `Each column is one race. Bars show position error, tallest ${(top * 100).toFixed(0)} cm, and rust means it failed. Pick a bar to watch that race.`;
-  $('duel').innerHTML = `<div class="h"><span></span><span></span><span>Clean</span><span>Error</span><span>Time</span></div>` + rows().map(r => `<div class="${G.filters[r.nav] ? '' : 'ref'}"><span>${called[r.nav]}</span><div>${cells[r.nav].map((x, i) => { const won = x.outcome === 'clean', how = `${called[r.nav]}, seed ${i + 1}: ${won ? `clean, ${x.time.toFixed(2)} s` : say(x.why)}`; return `<button class="${won ? '' : 'no'}" data-v="${r.nav}" data-s="${i + 1}" aria-label="Fly ${how}" title="${how}"><i style="height:${won ? Math.max(10, (r.nav === 'truth' ? 0 : x.est) / top * 100) : 100}%"></i></button>`; }).join('')}</div><span>${r.races ? `${r.clean} of ${r.races}` : '–'}</span><span>${r.err === null ? '–' : (100 * r.err).toFixed(0) + ' cm'}</span><span>${r.time === null ? '–' : r.time.toFixed(2) + ' s'}</span></div>`).join('');
+  $('t-k').textContent = `Each column is one race. Bars show position error, tallest ${(top * 100).toFixed(0)} cm, tan means it touched the rock but finished, and rust means it failed. Pick a bar to watch that race.`;
+  $('duel').innerHTML = `<div class="h"><span></span><span></span><span>Clean</span><span>Error</span><span>Time</span></div>` + rows().map(r => `<div class="${G.filters[r.nav] ? '' : 'ref'}"><span>${called[r.nav]}</span><div>${cells[r.nav].map((x, i) => { const won = through(x), how = `${called[r.nav]}, seed ${i + 1}: ${won ? `${x.outcome === 'clean' ? 'clean' : 'finished with damage'}, ${x.time.toFixed(2)} s` : say(x.why)}`; return `<button class="${!won ? 'no' : x.outcome === 'scraped' ? 'hurt' : ''}" data-v="${r.nav}" data-s="${i + 1}" aria-label="Fly ${how}" title="${how}"><i style="height:${won ? Math.max(10, (r.nav === 'truth' ? 0 : x.est) / top * 100) : 100}%"></i></button>`; }).join('')}</div><span>${r.races ? `${r.clean} of ${r.races}` : '–'}</span><span>${r.err === null ? '–' : (100 * r.err).toFixed(0) + ' cm'}</span><span>${r.time === null ? '–' : r.time.toFixed(2) + ' s'}</span></div>`).join('');
 };
 const compare = () => {
-  const id = ++job, c = { ...cfg }, m = G.comparison(c, Array.from({ length: RACES }, (_, i) => i + 1)), cells = Object.fromEntries(Object.keys(G.steering).map(k => [k, []])); let r = null;
+  const id = ++job, c = { ...cfg }, m = G.comparison({ ...c, rock: G.rock }, Array.from({ length: RACES }, (_, i) => i + 1)), cells = Object.fromEntries(Object.keys(G.steering).map(k => [k, []])); let r = null;
   duel = { c, cells, rows: m.table, queue: m.queue, n: 0 }; ran.all = tKey(); busy = true; $('t-run').textContent = 'Stop'; versus();
   const go = () => {
     if (id !== job) return; if (ui.view !== 'trials') return setTimeout(go, 300); // leave the processor to the flight
@@ -129,7 +144,7 @@ const test = again => {
 $('t-m').onclick = e => { const m = e.target.dataset.m; if (!m || m === ui.test) return; if (busy) halt(true); ui.test = m; test(); };
 $('duel').onclick = e => { const b = e.target.closest('button'); if (!b) return; if (busy) halt(true); Object.assign(cfg, duel.c, { nav: b.dataset.v, seed: +b.dataset.s }); lessons = null; ui.view = 'fly'; restart(true); };
 $('t-run').onclick = () => busy ? halt() : test(true);
-$('bars').onclick = e => { const s = e.target.closest('button')?.dataset.s; if (!s) return; Object.assign(cfg, out[s - 1].c); lessons = out[s - 1].from; knows = settings(true); if (busy) halt(); ui.view = 'fly'; restart(true); };
+$('bars').onclick = e => { const s = e.target.closest('button')?.dataset.s; if (!s) return; Object.assign(cfg, out[s - 1].c, { rock: undefined }); delete cfg.rock; lessons = out[s - 1].from; knows = settings(true); if (busy) halt(); ui.view = 'fly'; restart(true); };
 
 // ---------- input ----------
 const go = v => { const was = ui.view; ui.view = v; if (v === 'trials') { playing = false; next = null; test(); } if (v === 'brief' && was !== 'brief') return restart(false); if ((v === 'fly' || v === 'telemetry') && (was === 'brief' || was === 'trials') && !race.done) playing = true; show(); charts(); };
@@ -161,14 +176,14 @@ const frame = now => {
     while (acc >= G.DT && !race.done) { race.step(); acc -= G.DT; adv += G.DT; if (race.k % 10 === 0) path.push(race.quad.p.slice()); if (race.lastGps && race.lastGps !== lastFix) { lastFix = race.lastGps; if (race.t > G.HOLD) fixes.push(lastFix.p); if (fixes.length > 25) fixes.shift(); } }
     if (race.done) {
       playing = false;
-      if (race.outcome !== 'clean') { tried.push(path); if ($('learn').checked) { lessons = G.learn(race, race.cfg.lessons); knows = settings(true); if (tried.length < TRIES) next = now + 6000; } } // time to read what it learned
-      debrief(); world?.scars(tried); show();
+      if (!through(race)) { tried.push(path); if ($('learn').checked) { lessons = G.learn(race, race.cfg.lessons); knows = settings(true); if (tried.length < TRIES) next = now + 8000; } } // time to read what it learned
+      debrief(); world?.scars(through(race) ? tried : tried.slice(0, -1)); show();
     } if (++tick % 4 === 0 || race.done) { hud(); charts(); }
   }
   if (next && now >= next) fly(true);
   if (world && !(ui.view === 'trials' && busy && tick++ % 4)) {
     const wide = innerWidth > 900, brief = ui.view === 'brief' || ui.view === 'trials', view = brief ? 'brief' : ui.cam;
-    world.draw(race, adv, fixes, path, view, { r: (ui.sheet && wide ? 400 : 0) - (ui.view === 'brief' && wide ? innerWidth * 0.2 : 0), b: $('dock').offsetHeight * (ui.view === 'brief' ? (wide ? 0.4 : 1.6) : 0.9) - (race.done && ui.view === 'fly' ? innerHeight * 0.22 : 0) }, dt);
+    world.draw(race, adv, fixes, path, view, { r: (ui.sheet && wide ? 400 : 0) - (ui.view === 'brief' && wide ? innerWidth * 0.2 : race.done && ui.view === 'fly' && wide ? innerWidth * 0.36 : 0), b: $('dock').offsetHeight * (ui.view === 'brief' ? (wide ? 0.4 : 1.6) : 0.9) - (race.done && ui.view === 'fly' ? innerHeight * 0.22 : 0) }, dt);
     const g = race.next < race.total ? race.gate(race.next) : null, at = g && !brief && view !== 'fpv' && !race.done && norm(sub(g.p, race.quad.p)) > 4 ? world.where([g.p[0] - 1.65 * g.l[0], g.p[1] - 1.65 * g.l[1], g.p[2] + 1.2]) : null, tag = $('tag');
     if (at && at.front && at.x > 20 && !(at.x < 280 && at.y < 270) && at.x < innerWidth - 120 - (ui.sheet ? 400 : 0) && at.y > 90 && at.y < innerHeight - $('dock').offsetHeight - 50) { tag.style.opacity = 1; tag.style.transform = `translate(${at.x.toFixed(1)}px,${at.y.toFixed(1)}px)`; tag.firstChild.textContent = `Gap ${race.next % race.course.gates.length + 1}`; tag.lastChild.textContent = norm(sub(g.p, race.quad.p)).toFixed(0) + ' m'; } else tag.style.opacity = 0;
   }

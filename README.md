@@ -24,6 +24,7 @@ Run the tests (Node if installed, otherwise the JavaScript engine built into mac
 | `sim/guidance.js` | Courses and the minimum-snap racing line, with optimised segment times |
 | `sim/control.js` | Geometric attitude controller, wind estimate from drag, motor mixer |
 | `sim/race.js` | Clock, sensor scheduling, gate referee, logging |
+| `sim/damage.js` | Contact with solid rock or ground: knocks, wear, scratches, and whether it can take off again |
 | `sim/learn.js` | Debrief after a failed race, and the lessons the next plan uses |
 | `sim/compare.js` | Flies every filter through the same races and tabulates the results |
 | `viewer.js`, `index.html` | 3D view, controls, charts, 40-race batch, filter comparison |
@@ -45,6 +46,13 @@ Run the tests (Node if installed, otherwise the JavaScript engine built into mac
 - *Care*, per gate: slow down where it was pushed off its line. This is kept for new seeds on the same course and settings.
 
 This is trial-and-error correction (iterative learning control), not a neural network. The debrief uses the true position, as a crash site would show it; in flight the drone has only its sensors. The checkbox under the seed switches learning off, and the button below it clears what was learned.
+
+**Damage.** A race given `rock`, a function that says where solid ground is, lets the drone hit it. The mountain mock does this; the plain course does not, and still ends a race when the drone clips a gate.
+
+- A knock pushes the drone off its path and is felt by its motion sensor. Blades wear with contact and snap when hit hard. Worn rotors lift less and shake the motion sensor. Harder knocks can stop a motor, break the gate camera or break the frame.
+- Each scrape leaves a mark on the part of the shell that touched.
+- When it tips over or loses a rotor it cuts its motors and falls. Once still, it checks whether every rotor can lift a quarter of its weight with 35% to spare, whether the frame is sound, and whether there is a clear way back. If so it rolls upright, climbs back to its line and flies on. If not, the race is over.
+- The drone meets the rock at the size it is drawn, twice its real size. The strengths of the parts are estimates, not measurements, and are set at the top of `sim/damage.js`.
 
 **Control.** Position error sets a desired acceleration, which sets thrust and attitude. Planned jerk feeds the body rates forward. The accelerometer minus expected motor thrust gives drag, and drag gives the wind to lean against.
 

@@ -1,7 +1,7 @@
 // Runs under Node, or under the JavaScriptCore shell that ships with macOS. See run.sh.
 const isNode = typeof process !== 'undefined' && !!process.versions?.node;
 const args = isNode ? process.argv.slice(2) : [...arguments], say = isNode ? console.log : print;
-for (const f of ['math', 'vehicle', 'ekf', 'filters', 'guidance', 'control', 'race', 'learn', 'compare']) {
+for (const f of ['math', 'vehicle', 'ekf', 'filters', 'guidance', 'control', 'damage', 'race', 'learn', 'compare']) {
   if (isNode) (0, eval)(require('fs').readFileSync(__dirname + '/../sim/' + f + '.js', 'utf8')); else load('sim/' + f + '.js');
 }
 const G = globalThis.GNC, { sub, norm, dot, rotm, rmul, rtmul, qexp, qmul } = G.m;
@@ -83,6 +83,28 @@ const learning = () => {
   check('races teach something that carries to the next', known && known.care.some(x => x > 1), known && known.care.map(x => x.toFixed(2)).join(' '));
 };
 
+// Hitting something solid: a made-up wall beside or across the line, on flat ground.
+const damage = () => {
+  const c = G.course('paddock'), g = c.gates[1], floor = (x, y, z) => -z - 0.3;
+  const wall = d => () => (x, y, z) => { const a = (x - g.p[0]) * g.n[0] + (y - g.p[1]) * g.n[1], b = (x - g.p[0]) * g.l[0] + (y - g.p[1]) * g.l[1]; return Math.max(floor(x, y, z), Math.min(0.4 - Math.abs(a), b - d, 6 - b)); };
+  const fly = (rock, o) => { const r = new G.Race({ nav: 'truth', wind: 0, gust: 0, laps: 1, rock, ...o }); r.out = r.run(); return r; };
+  const open = fly(() => floor), plain = new G.Race({ nav: 'truth', wind: 0, gust: 0, laps: 1 }).run();
+  check('nothing to hit, nothing changes', open.out.outcome === 'clean' && open.out.time === plain.time && open.hull.marks.length === 0);
+  const head = fly(wall(-3)); check('flying straight into a wall wrecks it', head.out.outcome === 'crash' && !head.hull.verdict.ok && head.hull.hits[0].speed > 5, `${head.out.why}; ${head.hull.verdict?.why}`);
+  let into = 0; const probe = fly(wall(-3)); for (const h of probe.hull.hits) into = Math.max(into, h.p.reduce((s, x, i) => s + (i < 2 ? (x - g.p[i]) * g.n[i] : 0), 0)); check('it does not pass through the wall', into < 0.4);
+  const graze = [0.26, 0.28, 0.3].map(d => fly(wall(d))).find(r => r.hull.hits.length); check('a graze marks it and wears a rotor, and it flies on', graze?.out.outcome === 'scraped' && graze.hull.marks.length > 0 && Math.min(...graze.out.damage.lift) < 1, graze && `${graze.out.damage.scratches} scratches, weakest rotor ${(100 * Math.min(...graze.out.damage.lift)).toFixed(0)}%`);
+  const again = fly(wall(-3)); check('same race, same damage', JSON.stringify(again.out) === JSON.stringify(head.out));
+
+  // The verdict: every rotor has to hold up a quarter of the weight
+  const r = new G.Race({ nav: 'truth', rock: () => floor }), h = r.hull; r.quad.p = [c.start[0], c.start[1], 0.3];
+  check('an undamaged drone can take off again', h.assess().ok); h.wear[2] = 0.7; check('one worn rotor can be enough', h.assess().ok); h.wear[2] = 0.9; check('snapped blades are not', !h.assess().ok && h.assess().rotor === 2);
+  h.wear[2] = 0; h.motor[1] = false; check('nor is a dead motor', !h.assess().ok); h.motor[1] = true; h.frame = 1; check('nor a broken frame', !h.assess().ok);
+
+  // Knocked upside down on open ground, it rights itself, climbs back and finishes
+  const flip = new G.Race({ nav: 'ekf', laps: 1, seed: 3, rock: () => floor }); while (flip.next < 2) flip.step(); flip.quad.v = [0, 0, 0]; flip.hull.hits.push({ t: flip.t - G.HOLD, end: flip.t, speed: 1, part: 'side', parts: ['side'], gate: 2, p: flip.quad.p }); flip.hull.falls.push({ t: flip.t - G.HOLD, gate: 2 }); flip.hull.go('fall', flip.t);
+  flip.run(); check('a fall it can recover from does not end the race', ['scraped', 'missed'].includes(flip.outcome) && flip.hull.falls[0].verdict.ok, `${flip.outcome}, fell ${flip.hull.falls.length} time, ${flip.hull.falls[0].verdict?.why}`);
+  const more = G.learn(head, null), k = head.hull.cause().gate; check('it learns from the knock that brought it down', Math.hypot(...more.aim[k]) > 0 || more.care[k % c.gates.length] > 1, more.note);
+};
 // The filters that can stand in for the EKF.
 const filters = () => {
   const kinds = Object.keys(G.filters), P0 = f => [...f.P], gap = (a, b) => Math.max(...a.map((x, i) => Math.abs(x - b[i])));
@@ -138,7 +160,7 @@ const mc = (label, cfg, judge) => {
 const max = { noise: 5, pace: 2.2, wind: 16, gust: 14 }, all = ['paddock', 'slalom', 'tower', 'random'];
 const suites = {
   unit: () => { unit(); regress(); },
-  learning,
+  learning, damage,
   noisy: () => { for (const c of all) mc(`noise 5x, ${c}`, { course: c, noise: 5 }, o => o.clean >= 0.95 && o.nees < 4.5); },
   fastRandom: () => mc('pace 2.2x, random', { course: 'random', pace: 2.2 }, o => o.clean >= 0.95 && o.nees < 4.5),
   fast: () => { for (const c of all.slice(0, 3)) mc(`pace 2.2x, ${c}`, { course: c, pace: 2.2 }, o => o.clean >= 0.95 && o.nees < 4.5); },
