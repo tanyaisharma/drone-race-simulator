@@ -20,7 +20,7 @@
  <h1 id="name">Paddock</h1>
  <dl id="facts"></dl>
 </section>
-<section id="debrief" role="status" hidden><h2 id="d-t"></h2><p id="d-s"></p></section>
+<section id="debrief" role="status" hidden><h2 id="d-t"></h2><p id="d-s"></p><p id="d-l"></p></section>
 
 <div id="dock">
  <div id="pick"><div id="courses"></div><button id="launch"><span>Launch</span><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M8 24h31M26 10l14 14-14 14"/></svg></button></div>
@@ -33,7 +33,7 @@
   <div id="line" aria-hidden="true"><i></i></div>
   <div id="read">
    <div class="big"><b id="r-v">0.0</b><span>m/s</span></div>
-   <div><span>Time</span><b id="r-t">0.0 s</b></div><div><span>Gaps</span><b id="r-g">0 of 16</b></div><div><span>Position error</span><b id="r-e">0 cm</b></div><div><span>Wind</span><b id="r-w">0.0 m/s</b></div>
+   <div id="r-try" hidden><span>Try</span><b></b></div><div><span>Time</span><b id="r-t">0.0 s</b></div><div><span>Gaps</span><b id="r-g">0 of 16</b></div><div><span>Position error</span><b id="r-e">0 cm</b></div><div><span>Wind</span><b id="r-w">0.0 m/s</b></div>
    <div id="ctl"><div class="seg" id="cam" role="group" aria-label="Camera"><button data-c="chase">Chase</button><button data-c="fpv">Onboard</button><button data-c="over">Overview</button></div>
    <button id="rate" aria-label="Playback speed">1×</button><button id="again">Restart</button><button id="play">Pause</button></div>
   </div>
@@ -46,10 +46,11 @@
  <label class="f">Steer using<select id="nav"><option value="ekf">Kalman filter</option><option value="raw">Raw GPS, no filter</option><option value="truth">Perfect knowledge</option></select></label>
  <fieldset id="sensors"><legend>Sensors</legend></fieldset>
  <div class="two"><label class="f">Laps<select id="laps"><option>1</option><option>2</option><option>3</option></select></label><label class="f">Seed<input id="seed" type="number" min="1" max="99999"></label></div>
+ <fieldset id="mind"><legend>Learning</legend><label for="learn">Learn from failed tries<input type="checkbox" id="learn" checked></label><button type="button" id="forget">Forget what it learned</button></fieldset>
  <p>Wind, steering and sensors change mid-flight. Pace, noise, laps and seed restart the race.</p>
 </form>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
-<script src="../sim/math.js"></script><script src="../sim/vehicle.js"></script><script src="../sim/ekf.js"></script><script src="../sim/guidance.js"></script><script src="../sim/control.js"></script><script src="../sim/race.js"></script>
+<script src="../sim/math.js"></script><script src="../sim/vehicle.js"></script><script src="../sim/ekf.js"></script><script src="../sim/guidance.js"></script><script src="../sim/control.js"></script><script src="../sim/race.js"></script><script src="../sim/learn.js"></script>
 <script src="world.js"></script><script src="mock.js"></script>
 </body></html>

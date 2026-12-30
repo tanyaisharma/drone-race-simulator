@@ -4,8 +4,10 @@ const cfg = { ...G.defaults }, ui = { view: 'brief', cam: 'chase', rate: 1, shee
 const live = new Set(['wind', 'gust', 'nav', 'gps', 'camera', 'baro', 'mag', 'radio']);
 const sliders = [['pace', 'Pace', 0.5, 2.2, 0.1, x => x.toFixed(1) + '×'], ['wind', 'Wind', 0, 16, 1, x => x + ' m/s'], ['gust', 'Gusts up to', 0, 14, 1, x => x + ' m/s'], ['noise', 'Sensor noise', 0, 5, 0.5, x => x + '×']];
 const sensors = [['gps', 'GPS'], ['camera', 'Gap camera'], ['baro', 'Barometer'], ['mag', 'Compass'], ['radio', 'Radio beacons']];
-const presets = { 'Race day': {}, 'Storm': { wind: 14, gust: 12 }, 'Noisy, no camera': { camera: false, noise: 3 }, 'Raw GPS': { nav: 'raw' }, 'Flat out': { pace: 2.2, wind: 8 } };
+const presets = { 'Race day': {}, 'Storm': { wind: 14, gust: 12 }, 'Noisy, no camera': { camera: false, noise: 3 }, 'Lost signals': { camera: false, radio: false, noise: 3 }, 'Raw GPS': { nav: 'raw' }, 'Flat out': { pace: 2.2, wind: 8 } };
 let race, world, playing = false, acc = 0, fixes = [], path = [], lastFix = null, last = 0, tick = 0, busy = false;
+// what the drone has learned, the settings it learned under, its failed tries at this race, and when it flies again
+let lessons = null, knows = '', tried = [], next = null; const TRIES = G.learning.tries, settings = seed => JSON.stringify({ ...cfg, seed: seed ? cfg.seed : 0 });
 
 // ---------- build ----------
 const curve = (P, close) => { const n = P.length, at = i => close ? P[(i + n) % n] : P[Math.min(n - 1, Math.max(0, i))]; let d = `M${P[0]}`; for (let i = 0; i < (close ? n : n - 1); i++) { const a = at(i - 1), b = at(i), c = at(i + 1), e = at(i + 2); d += `C${b[0] + (c[0] - a[0]) / 6},${b[1] + (c[1] - a[1]) / 6} ${c[0] - (e[0] - b[0]) / 6},${c[1] - (e[1] - b[1]) / 6} ${c}`; } return d; };
@@ -29,12 +31,17 @@ const show = () => {
   for (const [k] of sensors) $(k).checked = cfg[k];
   for (const k of ['nav', 'laps', 'seed']) $(k).value = cfg[k];
   for (const b of $('presets').children) { const w = { ...G.defaults, ...presets[b.dataset.p] }; b.setAttribute('aria-pressed', [...sliders, ...sensors, ['nav']].every(([k]) => w[k] === cfg[k])); }
-  $('rate').textContent = { 0.25: '¼×', 0.5: '½×', 1: '1×', 2: '2×' }[ui.rate]; $('again').hidden = race.done; $('play').textContent = race.done ? 'Fly again' : playing ? 'Pause' : race.t ? 'Resume' : 'Launch';
+  $('rate').textContent = { 0.25: '¼×', 0.5: '½×', 1: '1×', 2: '2×' }[ui.rate]; $('again').hidden = race.done; $('forget').disabled = !lessons; $('play').textContent = next ? 'Try now' : race.done ? 'Fly again' : playing ? 'Pause' : race.t ? 'Resume' : 'Launch';
   document.documentElement.style.setProperty('--dock', $('dock').offsetHeight + 'px');
 };
 const finishT = () => race.traj.t0[race.total];
+// Lessons last while the settings stay the same. A new seed keeps only those that hold for any race on the course.
 const restart = go => {
-  race = new G.Race(cfg); race.calm = calm; acc = 0; fixes = []; path = []; lastFix = null; playing = go; $('debrief').hidden = true; world?.load(race);
+  if (lessons && knows !== settings(true)) lessons = JSON.stringify({ ...JSON.parse(knows), seed: 0 }) === settings(false) ? G.carryOver(cfg, lessons) : null;
+  knows = settings(true); tried = []; fly(go);
+};
+const fly = go => {
+  next = null; race = new G.Race({ ...cfg, lessons: $('learn').checked ? lessons : null }); race.calm = calm; acc = 0; fixes = []; path = []; lastFix = null; playing = go; $('debrief').hidden = true; world?.load(race); world?.scars(tried);
   const g = race.course.gates; let len = 0, a = race.traj.at(race.traj.t0[1]).p, top = 0; const end = race.traj.t0[g.length] + (cfg.laps > 1 ? race.traj.T[g.length] : 0);
   for (let i = 1; i <= 400; i++) { const x = race.traj.at(race.traj.t0[1] + (end - race.traj.t0[1]) * i / 400); len += norm(sub(x.p, a)); a = x.p; top = Math.max(top, norm(x.v)); }
   $('name').textContent = race.course.name;
@@ -46,15 +53,16 @@ const restart = go => {
 };
 const hud = () => {
   const q = race.quad, t = Math.max(0, (race.finish ?? race.t) - G.HOLD), w = race.windModel.now || [0, 0, 0];
-  $('r-v').textContent = norm(q.v).toFixed(1); $('r-t').textContent = t.toFixed(1) + ' s'; $('r-g').textContent = `${race.results.filter(x => x.ok).length} of ${race.total}`; $('r-e').textContent = (100 * norm(sub(race.ekf.p, q.p))).toFixed(0) + ' cm'; $('r-w').textContent = Math.hypot(w[0], w[1]).toFixed(1) + ' m/s';
+  $('r-try').hidden = !tried.length && !race.cfg.lessons; $('r-try').lastChild.textContent = `${race.done && race.outcome !== 'clean' ? tried.length : tried.length + 1}${race.cfg.lessons ? ', learned' : ''}`; $('r-v').textContent = norm(q.v).toFixed(1); $('r-t').textContent = t.toFixed(1) + ' s'; $('r-g').textContent = `${race.results.filter(x => x.ok).length} of ${race.total}`; $('r-e').textContent = (100 * norm(sub(race.ekf.p, q.p))).toFixed(0) + ' cm'; $('r-w').textContent = Math.hypot(w[0], w[1]).toFixed(1) + ' m/s';
   $('line').firstChild.style.transform = `scaleX(${Math.min(1, race.s / finishT())})`; race.results.forEach(x => { if (!x.ok) $('line').children[x.gate + 1].classList.add('no'); });
   const me = $('map').lastChild; me.setAttribute('cx', q.p[0]); me.setAttribute('cy', -q.p[1]);
 };
-const say = x => String(x ?? '').replace(/\bgate/g, 'gap');
+const say = x => String(x ?? '').replace(/\bgate/g, 'gap').replace(/(gap \d+) (?=\d)/g, '$1, ');
 const debrief = () => {
   const r = race, why = say(r.why), off = r.results.filter(x => x.off != null).sort((a, b) => b.off - a.off)[0], laps = r.lapTimes.map(x => x.toFixed(2) + ' s').join(', ');
   $('d-t').textContent = r.outcome === 'clean' ? r.time.toFixed(2) + ' s' : r.outcome === 'crash' ? 'Crashed' : r.outcome === 'missed' ? 'Missed a gap' : 'Timed out';
   $('d-s').textContent = r.outcome === 'clean' ? `Clean race. ${r.lapTimes.length > 1 ? 'Laps' : 'Lap'} ${laps}. Its widest pass was gap ${off.gate % r.course.gates.length + 1}, ${(off.off * 100).toFixed(0)} cm from centre.` : `The drone ${r.outcome === 'crash' ? (/^clipped/.test(why) ? why : 'went down: ' + why) : r.outcome === 'missed' ? why + ' of ' + r.total + ' gaps' : why} after passing ${r.results.filter(x => x.ok).length} of ${r.total} gaps.`;
+  const n = tried.length, on = $('learn').checked; $('d-l').textContent = r.outcome === 'clean' ? (n ? `It learned from ${n} failed ${n > 1 ? 'tries' : 'try'}.` : '') : !on ? '' : say(lessons?.note) + (next ? ' Flying again shortly.' : r.cfg.nav === 'raw' ? ` Still failing after ${n} tries. Raw GPS is wrong in a different way each time, so there is no steady error to learn.` : ` Still failing after ${n} tries. Fly again to keep learning.`);
   $('debrief').hidden = false;
 };
 
@@ -80,35 +88,37 @@ const charts = () => {
 
 // ---------- trials ----------
 let job = 0, out = [], ranKey = '';
-const tKey = () => JSON.stringify({ ...cfg, seed: 0 });
+const tKey = () => settings(false) + $('learn').checked;
 const bars = () => {
-  const top = Math.max(0.01, ...out.filter(x => x.r.outcome === 'clean').map(x => x.r.est)); $('bars').innerHTML = out.map(({ r, c }) => `<button class="${r.outcome === 'clean' ? '' : 'no'}" data-s="${c.seed}" aria-label="Fly seed ${c.seed}: ${r.outcome === 'clean' ? 'clean, ' + r.time.toFixed(2) + ' s' : say(r.why)}" title="Seed ${c.seed}: ${r.outcome === 'clean' ? r.time.toFixed(2) + ' s' : say(r.why)}"><i style="height:${r.outcome === 'clean' ? Math.max(3, r.est / top * 92) : 100}%"></i></button>`).join('');
-  const ok = out.filter(x => x.r.outcome === 'clean'), t = ok.map(x => x.r.time).sort((a, b) => a - b); $('t-n').textContent = `${ok.length} of ${out.length} clean`;
-  $('t-s').textContent = (t.length ? `Median race ${t[t.length >> 1].toFixed(2)} s. ` : '') + (out.length ? `Average filter error ${(100 * out.reduce((a, x) => a + x.r.est, 0) / out.length).toFixed(0)} cm.` : 'Flying the current conditions with 40 different seeds.');
-  $('t-k').textContent = `Filter error for each seed, tallest ${(top * 100).toFixed(0)} cm. ${ok.length < out.length ? 'Failed races are rust. ' : ''}Pick a bar to watch that race.`;
+  const top = Math.max(0.01, ...out.filter(x => x.r.outcome === 'clean').map(x => x.r.est)); $('bars').innerHTML = out.map(({ r, c, n }) => { const won = r.outcome === 'clean', how = `Seed ${c.seed}: ${won ? `clean${n > 1 ? ` on try ${n}` : ''}, ${r.time.toFixed(2)} s` : say(r.why) + (n > 1 ? `, after ${n} tries` : '')}`; return `<button class="${won ? n > 1 ? 'again' : '' : 'no'}" data-s="${c.seed}" aria-label="Fly ${how}" title="${how}"><i style="height:${won ? Math.max(3, r.est / top * 92) : 100}%"></i></button>`; }).join('');
+  const ok = out.filter(x => x.r.outcome === 'clean'), saved = ok.filter(x => x.n > 1).length, t = ok.map(x => x.r.time).sort((a, b) => a - b); $('t-n').textContent = `${ok.length} of ${out.length} clean`;
+  $('t-s').textContent = (saved ? `${ok.length - saved} on the first try, ${saved} after learning from a failed one. ` : '') + (t.length ? `Median race ${t[t.length >> 1].toFixed(2)} s. ` : '') + (out.length ? `Average filter error ${(100 * out.reduce((a, x) => a + x.r.est, 0) / out.length).toFixed(0)} cm.` : 'Flying the current conditions with 40 different seeds.');
+  $('t-k').textContent = `Filter error for each seed, tallest ${(top * 100).toFixed(0)} cm. ${saved ? 'Blue bars learned from a failed try. ' : ''}${ok.length < out.length ? 'Failed races are rust. ' : ''}Pick a bar to watch that race.`;
 };
 const trials = () => {
-  const id = ++job, c = { ...cfg }; out = []; ranKey = tKey(); busy = true; $('t-run').textContent = 'Stop'; bars();
-  const go = () => { if (id !== job) return; const k = { ...c, seed: out.length + 1 }; out.push({ c: k, r: new G.Race(k).run() }); bars(); if (out.length < 40) setTimeout(go, 16); else { busy = false; $('t-run').textContent = 'Run again'; } }; setTimeout(go, 60);
+  const id = ++job, c = { ...cfg }, learn = $('learn').checked; let known = null; out = []; ranKey = tKey(); busy = true; $('t-run').textContent = 'Stop'; bars();
+  const go = () => { if (id !== job) return; const k = { ...c, seed: out.length + 1 }; const from = known, all = learn ? G.attempts(k, known) : { runs: [new G.Race(k).run()], lessons: null }; known = G.carryOver(c, all.lessons); out.push({ c: k, r: all.runs[all.runs.length - 1], n: all.runs.length, from }); bars(); if (out.length < 40) setTimeout(go, 16); else { busy = false; $('t-run').textContent = 'Run again'; } }; setTimeout(go, 60);
 };
 $('t-run').onclick = () => { if (busy) { job++; busy = false; $('t-run').textContent = 'Run again'; } else trials(); };
-$('bars').onclick = e => { const s = e.target.closest('button')?.dataset.s; if (!s) return; Object.assign(cfg, out[s - 1].c); job++; if (busy) { busy = false; $('t-run').textContent = 'Run again'; } ui.view = 'fly'; restart(true); };
+$('bars').onclick = e => { const s = e.target.closest('button')?.dataset.s; if (!s) return; Object.assign(cfg, out[s - 1].c); lessons = out[s - 1].from; knows = settings(true); job++; if (busy) { busy = false; $('t-run').textContent = 'Run again'; } ui.view = 'fly'; restart(true); };
 
 // ---------- input ----------
-const go = v => { const was = ui.view; ui.view = v; if (v === 'trials') { playing = false; if (ranKey !== tKey()) trials(); } if (v === 'brief' && was !== 'brief') return restart(false); if ((v === 'fly' || v === 'telemetry') && (was === 'brief' || was === 'trials') && !race.done) playing = true; show(); charts(); };
+const go = v => { const was = ui.view; ui.view = v; if (v === 'trials') { playing = false; next = null; if (ranKey !== tKey()) trials(); } if (v === 'brief' && was !== 'brief') return restart(false); if ((v === 'fly' || v === 'telemetry') && (was === 'brief' || was === 'trials') && !race.done) playing = true; show(); charts(); };
 document.querySelector('nav').onclick = e => { if (e.target.dataset.go) go(e.target.dataset.go); };
 $('cond').onclick = () => { ui.sheet = !ui.sheet; show(); };
 addEventListener('keydown', e => { if (e.key === 'Escape' && ui.sheet) { ui.sheet = false; show(); $('cond').focus(); } });
 $('courses').onclick = e => { const k = e.target.closest('button')?.dataset.k; if (k) { cfg.course = k; restart(false); } };
 $('launch').onclick = () => { ui.view = 'fly'; if (innerWidth < 900) ui.sheet = false; restart(true); };
 $('again').onclick = () => restart(true);
-$('play').onclick = () => { if (race.done) restart(true); else { playing = !playing; show(); } };
+$('play').onclick = () => { if (next) fly(true); else if (race.done) restart(true); else { playing = !playing; show(); } };
 $('rate').onclick = () => { ui.rate = { 1: 2, 2: 0.25, 0.25: 0.5, 0.5: 1 }[ui.rate]; show(); };
 $('cam').onclick = e => { if (e.target.dataset.c) { ui.cam = e.target.dataset.c; show(); } };
 $('sheet').onsubmit = e => e.preventDefault();
 const change = (k, v) => { cfg[k] = v; if (live.has(k)) { race.cfg[k] = v; show(); } else { if (k === 'seed') drawCourses(); restart(playing || (ui.view !== 'brief' && ui.view !== 'trials')); } if (ui.view === 'trials') trials(); };
 for (const [k] of sliders) $(k).addEventListener(live.has(k) ? 'input' : 'change', () => change(k, +$(k).value));
 for (const [k, , , , , f] of sliders) if (!live.has(k)) $(k).addEventListener('input', () => { $('o-' + k).textContent = f(+$(k).value); });
+$('learn').onchange = () => { if (!$('learn').checked && next) { next = null; debrief(); } show(); if (ui.view === 'trials') trials(); };
+$('forget').onclick = () => { lessons = null; restart(ui.view === 'fly' || ui.view === 'telemetry'); };
 for (const [k] of sensors) $(k).onchange = () => change(k, $(k).checked);
 $('nav').onchange = () => change('nav', $('nav').value); $('laps').onchange = () => change('laps', +$('laps').value);
 $('seed').onchange = () => change('seed', Math.min(99999, Math.max(1, Math.round(+$('seed').value) || 1)));
@@ -120,8 +130,13 @@ const frame = now => {
   if (playing && !race.done) {
     acc += dt * ui.rate;
     while (acc >= G.DT && !race.done) { race.step(); acc -= G.DT; adv += G.DT; if (race.k % 10 === 0) path.push(race.quad.p.slice()); if (race.lastGps && race.lastGps !== lastFix) { lastFix = race.lastGps; if (race.t > G.HOLD) fixes.push(lastFix.p); if (fixes.length > 25) fixes.shift(); } }
-    if (race.done) { playing = false; debrief(); show(); } if (++tick % 4 === 0 || race.done) { hud(); charts(); }
+    if (race.done) {
+      playing = false;
+      if (race.outcome !== 'clean') { tried.push(path); if ($('learn').checked) { lessons = G.learn(race, race.cfg.lessons); knows = settings(true); if (tried.length < TRIES) next = now + 6000; } } // time to read what it learned
+      debrief(); world?.scars(tried); show();
+    } if (++tick % 4 === 0 || race.done) { hud(); charts(); }
   }
+  if (next && now >= next) fly(true);
   if (world && !(ui.view === 'trials' && busy && tick++ % 4)) {
     const wide = innerWidth > 900, brief = ui.view === 'brief' || ui.view === 'trials', view = brief ? 'brief' : ui.cam;
     world.draw(race, adv, fixes, path, view, { r: (ui.sheet && wide ? 400 : 0) - (ui.view === 'brief' && wide ? innerWidth * 0.2 : 0), b: $('dock').offsetHeight * (ui.view === 'brief' ? (wide ? 0.4 : 1.6) : 0.9) - (race.done && ui.view === 'fly' ? innerHeight * 0.22 : 0) }, dt);
