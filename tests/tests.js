@@ -59,13 +59,21 @@ const unit = () => {
 
 // The filters that can stand in for the EKF.
 const filters = () => {
+  const twin0 = f => f.standard(); // the scaled start covariance, in the EKF's terms
   const kinds = Object.keys(G.filters), P0 = f => [...f.P], gap = (a, b) => Math.max(...a.map((x, i) => Math.abs(x - b[i])));
   // With tiny errors every equation is close to a straight line, and there the unscented filter must agree with the EKF.
-  const twin = ['ekf', 'ukf'].map(k => { const f = G.startFilter(k, [1, 2, 3], 0.4, 1); for (let i = 0; i < f.P.length; i++) f.P[i] *= 1e-6; f.v = [3, -2, 1]; for (let i = 0; i < 50; i++) f.predict({ a: [1, -0.5, 10], w: [0.5, -1, 0.3] }, 0.004); return f; });
+  const twin = ['ekf', 'ukf', 'invariant'].map(k => { const f = G.startFilter(k, [1, 2, 3], 0.4, 1); for (let i = 0; i < f.P.length; i++) f.P[i] *= 1e-6; f.v = [3, -2, 1]; if (k === 'invariant') { f.P.set(twin0(f)); f.adopt(); } for (let i = 0; i < 50; i++) f.predict({ a: [1, -0.5, 10], w: [0.5, -1, 0.3] }, 0.004); return f; });
   check('unscented prediction matches the EKF for small errors', gap(twin[0].p, twin[1].p) < 1e-4 && gap(P0(twin[0]), P0(twin[1])) < 1e-6);
+  const same = () => { const a = twin[0].P, b = twin[2].standard(); let w = 0; for (let i = 0; i < 19; i++) for (let j = 0; j < 19; j++) w = Math.max(w, Math.abs(a[i * 19 + j] - b[i * 19 + j]) / Math.sqrt(a[i * 20] * a[j * 20])); return w; };
+  check('invariant prediction carries the same uncertainty as the EKF', gap(twin[0].p, twin[2].p) < 1e-9 && same() < 0.02, `largest gap ${(100 * same()).toFixed(2)}% of a sigma`);
   const gate = [6, 4, 3.5], see = f => rtmul(rotm(f.q), sub(gate, f.p)).map((x, i) => x + [0.02, -0.03, 0.01][i]);
   for (const f of twin) { f.camera(see(twin[0]), gate, 0); f.radio(norm(sub(f.p, G.beacons[1])) + 0.05, 1, 0); f.mag(rtmul(rotm(f.q), G.magField), 0); }
   check('unscented camera, beacon and compass updates match the EKF', gap(twin[0].p, twin[1].p) < 1e-4 && gap(twin[0].q, twin[1].q) < 1e-4);
+  check('invariant camera, beacon and compass updates match the EKF', gap(twin[0].p, twin[2].p) < 1e-4 && gap(twin[0].q, twin[2].q) < 1e-4 && same() < 0.05, `largest gap ${(100 * same()).toFixed(2)}% of a sigma`);
+  const en = G.startFilter('enkf', [1, 2, 3], 0.4, 1), ref = G.startFilter('ekf', [1, 2, 3], 0.4, 1); for (const f of [en, ref]) for (let i = 0; i < 250; i++) f.predict({ a: [1, -0.5, 10], w: [0.5, -1, 0.3] }, 0.004);
+  check('ensemble spread is close to the EKF uncertainty', en.sigma().every((x, i) => Math.abs(x / ref.sigma()[i] - 1) < 0.3), en.sigma().map((x, i) => (x / ref.sigma()[i]).toFixed(2)).join(', '));
+  const lq = G.riccati([[0, 1], [0, 0]], [0, 1], [1, 0], 1, 0.001); check('LQR matches the textbook answer for a double integrator', Math.abs(lq[0] - 1) < 0.01 && Math.abs(lq[1] - Math.SQRT2) < 0.01, lq.map(x => x.toFixed(3)).join(', '));
+  const lqg = new G.Race({ nav: 'lqg' }), own = lqg.ctl.K; lqg.cfg.nav = 'ekf'; lqg.step(); check('LQG brings its own controller, and gives it back', own !== G.gains && lqg.ctl.K === G.gains);
   const rob = ['ekf', 'robust'].map(k => G.startFilter(k, [0, 0, 5], 0, 1)); for (const f of rob) f.baro(5.1, 0);
   check('robust filter treats a normal reading like the EKF', rob[0].p[2] === rob[1].p[2]); const z = rob[1].p[2];
   for (const f of rob) f.baro(15, 0); check('robust filter bends a little toward a wild reading', rob[1].p[2] > z && rob[1].p[2] - z < 0.1, `moved ${((rob[1].p[2] - z) * 100).toFixed(1)} cm of 10 m`);
@@ -81,6 +89,8 @@ const filters = () => {
 const filterRaces = () => {
   mc('unscented', { nav: 'ukf' }, o => o.clean >= 0.95 && o.nees > 2 && o.nees < 4.2);
   mc('robust', { nav: 'robust' }, o => o.clean >= 0.95 && o.nees > 2 && o.nees < 4.2);
+  mc('invariant', { nav: 'invariant' }, o => o.clean >= 0.95 && o.nees > 2 && o.nees < 4.2);
+  mc('LQG', { nav: 'lqg' }, o => o.clean >= 0.95 && o.nees > 2 && o.nees < 4.2);
   mc('complementary', { nav: 'comp' }, o => o.clean >= 0.9);
 };
 
@@ -122,6 +132,7 @@ const suites = {
   max1: () => { for (const c of ['paddock', 'slalom']) mc(`everything at max, ${c}`, { course: c, ...max }, o => o.clean >= 0.85); },
   max2: () => { for (const c of ['tower', 'random']) mc(`everything at max, ${c}`, { course: c, ...max }, o => o.clean >= 0.85); },
   filters, filterRaces,
+  ensemble: () => mc('ensemble', { nav: 'enkf' }, o => o.clean >= 0.95 && o.nees > 2 && o.nees < 5),
   particle: () => mc('particle', { nav: 'particle' }, o => o.clean >= 0.9),
   surprise: () => { // sensors three times worse than the filter was told
     mc('surprise 3x, EKF', { surprise: 3 }, o => o.est < 1); mc('surprise 3x, robust', { surprise: 3, nav: 'robust' }, o => o.clean >= 0.9); mc('surprise 3x, complementary', { surprise: 3, nav: 'comp' }, o => o.clean >= 0.9);

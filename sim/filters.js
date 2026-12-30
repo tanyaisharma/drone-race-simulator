@@ -35,7 +35,16 @@ class UKF extends G.EKF {
     return out;
   }
   predict(imu, dt) {
-    const S = G.sensorSpec, k = this.k, P = this.P, l = Math.exp(-dt / S.gpsTau), pts = this.points();
+    const S = G.sensorSpec, k = this.k, P = this.P, pts = this.points(), l = this.propagate(pts, imu, dt);
+    const m = new Float64Array(N), W = 1 / pts.length;
+    for (const d of pts) for (let i = 0; i < N; i++) m[i] += W * d[i];
+    for (let i = 0; i < N; i++) for (let j = i; j < N; j++) { let s = 0; for (const d of pts) s += (d[i] - m[i]) * (d[j] - m[j]); P[i * N + j] = P[j * N + i] = s * W; }
+    const q = (i, x) => { for (let j = 0; j < 3; j++) P[(i + j) * (N + 1)] += x; };
+    q(3, (S.acc * k * dt) ** 2); q(6, (S.gyro * k * dt) ** 2); q(9, (S.accWalk * k) ** 2 * dt); q(12, (S.gyroWalk * k) ** 2 * dt); q(16, (S.gpsDrift * k) ** 2 * (1 - l * l));
+    this.correct(m);
+  }
+  propagate(pts, imu, dt) { // moves the centre, and rewrites each point as an error about it
+    const l = Math.exp(-dt / G.sensorSpec.gpsTau);
     const p0 = this.p, v0 = this.v, q0 = this.q, a0 = this.sf = sub(imu.a, this.ba), w0 = this.w = sub(imu.w, this.bg);
     const go = (p, v, q, a, w) => {
       const acc = rmul(rotm(q), a); acc[2] -= G.g;
@@ -48,12 +57,7 @@ class UKF extends G.EKF {
       const e = qmul(inv, s.q), h = e[0] < 0 ? -2 : 2;
       for (let i = 0; i < 3; i++) { d[i] = s.p[i] - c.p[i]; d[3 + i] = s.v[i] - c.v[i]; d[6 + i] = h * e[1 + i]; d[16 + i] *= l; }
     }
-    const m = new Float64Array(N), W = 1 / pts.length;
-    for (const d of pts) for (let i = 0; i < N; i++) m[i] += W * d[i];
-    for (let i = 0; i < N; i++) for (let j = i; j < N; j++) { let s = 0; for (const d of pts) s += (d[i] - m[i]) * (d[j] - m[j]); P[i * N + j] = P[j * N + i] = s * W; }
-    const q = (i, x) => { for (let j = 0; j < 3; j++) P[(i + j) * (N + 1)] += x; };
-    q(3, (S.acc * k * dt) ** 2); q(6, (S.gyro * k * dt) ** 2); q(9, (S.accWalk * k) ** 2 * dt); q(12, (S.gyroWalk * k) ** 2 * dt); q(16, (S.gpsDrift * k) ** 2 * (1 - l * l));
-    this.p = add(c.p, [m[0], m[1], m[2]]); this.v = add(c.v, [m[3], m[4], m[5]]); this.q = qnorm(qmul(c.q, qexp([m[6], m[7], m[8]]))); this.gb = mul(this.gb, l);
+    this.p = c.p; this.v = c.v; this.q = c.q; this.gb = mul(this.gb, l); return l;
   }
   // h(p, q): the reading expected from a drone there. GPS, barometer and pad are linear, so the EKF's update is already exact for them.
   sample(name, z, h, Rm, t) {
@@ -70,10 +74,7 @@ class UKF extends G.EKF {
     const K = C.map(r => z.map((_, b) => r.reduce((s, x, a) => s + x * Si[a][b], 0))), dx = K.map(r => r.reduce((s, x, a) => s + x * y[a], 0));
     for (let i = 0; i < N; i++) for (let j = i; j < N; j++) { let s = 0; for (let a = 0; a < m; a++) s += K[i][a] * C[j][a]; P[i * N + j] = P[j * N + i] = P[i * N + j] - s; }
     for (let i = 0; i < N; i++) if (P[i * (N + 1)] < 1e-12) P[i * (N + 1)] = 1e-12;
-    const g = i => [dx[i], dx[i + 1], dx[i + 2]];
-    this.p = add(this.p, g(0)); this.v = add(this.v, g(3)); this.q = qnorm(qmul(this.q, qexp(g(6))));
-    this.ba = add(this.ba, g(9)); this.bg = add(this.bg, g(12)); this.bb += dx[15]; this.gb = add(this.gb, g(16));
-    return true;
+    this.correct(dx); return true;
   }
   mag(z, t) { const r = (G.sensorSpec.mag * this.k) ** 2; return this.sample('mag', z, (p, q) => rtmul(rotm(q), G.magField), [[r, 0, 0], [0, r, 0], [0, 0, r]], t); }
   radio(z, i, t) { const o = offset(this.cal[i]); return this.sample('radio', [z], p => [norm(sub(p, G.beacons[i])) + o], [[(G.sensorSpec.radio * this.k) ** 2 * 1.2]], t); }
@@ -82,6 +83,111 @@ class UKF extends G.EKF {
     const a = (k * (S.camLat * L + 0.02)) ** 2, b = (k * (S.camRange * L + 0.03)) ** 2;
     return this.sample('camera', z, h, u.map((x, i) => u.map((y, j) => (i === j ? a : 0) + (b - a) * x * y)), t);
   }
+}
+
+// ---------- invariant extended Kalman filter ----------
+// Measures attitude, velocity and position error together as one move of the whole flight frame (the Lie group SE2(3)), in world
+// axes. Errors then grow the same way whatever the drone is doing, so a wrong estimate does not spoil the filter's own maths.
+// Error state: 0 position, 3 velocity, 6 attitude, all turned with the frame: dp = e_p + phi x p, dv = e_v + phi x v. 9 on: as the EKF.
+class InvariantEKF extends G.EKF {
+  constructor(p, yaw, noise) { super(p, yaw, noise); this.adopt(); }
+  // Columns of the map from this error state to the EKF's, or back.
+  map(back) {
+    const M = Array.from({ length: N }, (_, i) => [[i, 1]]), R = rotm(this.q), s = back ? 1 : -1; M[6] = []; M[7] = []; M[8] = [];
+    for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) M[6 + i].push([6 + j, back ? R[3 * i + j] : R[3 * j + i]]); // phi = R dtheta
+    [this.p, this.v].forEach((x, b) => { // e = d + x cross phi, and phi = R dtheta
+      const X = [0, -x[2], x[1], x[2], 0, -x[0], -x[1], x[0], 0];
+      for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) M[3 * b + i].push([6 + j, s * (back ? X[3 * i] * R[j] + X[3 * i + 1] * R[3 + j] + X[3 * i + 2] * R[6 + j] : X[3 * i + j])]);
+    });
+    return M;
+  }
+  change(back) { // M P M'
+    const M = this.map(back), P = this.P, A = new Float64Array(N * N), B = new Float64Array(N * N);
+    for (let i = 0; i < N; i++) for (const [c, f] of M[i]) for (let j = 0; j < N; j++) A[i * N + j] += f * P[c * N + j];
+    for (let i = 0; i < N; i++) for (let j = 0; j < N; j++) for (const [c, f] of M[j]) B[i * N + j] += f * A[i * N + c];
+    return B;
+  }
+  adopt() { this.P.set(this.change(true)); }
+  standard() { return this.change(false); }
+  predict(imu, dt) {
+    const S = G.sensorSpec, k = this.k, P = this.P, T = this.T, a = this.sf = sub(imu.a, this.ba), w = this.w = sub(imu.w, this.bg), R = rotm(this.q);
+    const acc = rmul(R, a); acc[2] -= G.g; const l = Math.exp(-dt / S.gpsTau), F = [];
+    for (let i = 0; i < 3; i++) F.push([[i, 1], [3 + i, dt]]);
+    F.push([[3, 1], [7, G.g * dt]], [[4, 1], [6, -G.g * dt]], [[5, 1]]); // tilt error turns gravity: the only link, and it never changes
+    for (let i = 0; i < 3; i++) F.push([[6 + i, 1]]);
+    const cross3 = (x, i, j) => { const X = [0, -x[2], x[1], x[2], 0, -x[0], -x[1], x[0], 0]; return X[3 * i] * R[j] + X[3 * i + 1] * R[3 + j] + X[3 * i + 2] * R[6 + j]; };
+    for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) { // sensor offsets come in through the attitude, so these terms do depend on the state
+      const r = dt * R[3 * i + j]; F[3 + i].push([9 + j, -r], [12 + j, -dt * cross3(this.v, i, j)]); F[6 + i].push([12 + j, -r]); F[i].push([12 + j, -dt * cross3(this.p, i, j)]);
+    }
+    for (let i = 9; i < N; i++) F.push([[i, i < 16 ? 1 : l]]);
+    T.fill(0);
+    for (let i = 0; i < N; i++) for (const [c, f] of F[i]) for (let j = 0; j < N; j++) T[i * N + j] += f * P[c * N + j];
+    for (let i = 0; i < N; i++) for (let j = i; j < N; j++) { let s = 0; for (const [c, f] of F[j]) s += T[i * N + c] * f; P[i * N + j] = P[j * N + i] = s; }
+    const q = (i, x) => { for (let j = 0; j < 3; j++) P[(i + j) * (N + 1)] += x; }, g2 = (S.gyro * k * dt) ** 2, X = [this.p, this.v];
+    q(3, (S.acc * k * dt) ** 2); q(6, g2); q(9, (S.accWalk * k) ** 2 * dt); q(12, (S.gyroWalk * k) ** 2 * dt); q(16, (S.gpsDrift * k) ** 2 * (1 - l * l));
+    // gyro noise turns the whole frame, so it reaches position and velocity error too
+    const sk = x => [[0, -x[2], x[1]], [x[2], 0, -x[0]], [-x[1], x[0], 0]], K = [sk(X[0]), sk(X[1])];
+    for (let b = 0; b < 2; b++) for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) {
+      P[(3 * b + i) * N + 6 + j] += g2 * K[b][i][j]; P[(6 + j) * N + 3 * b + i] += g2 * K[b][i][j];
+      for (let c = 0; c < 2; c++) { let s = 0; for (let n = 0; n < 3; n++) s += K[b][i][n] * K[c][j][n]; P[(3 * b + i) * N + 3 * c + j] += g2 * s; }
+    }
+    this.p = this.p.map((x, i) => x + this.v[i] * dt + acc[i] * dt * dt / 2); this.v = add(this.v, mul(acc, dt)); this.q = qnorm(qmul(this.q, qexp(mul(w, dt))));
+  }
+  update(name, H, y, Rm, t) { const M = this.map(false); return super.update(name, H.map(h => h.flatMap(([c, f]) => M[c].map(([i, x]) => [i, f * x]))), y, Rm, t); }
+  correct(dx) { // turn the frame, then shift it
+    const g = i => [dx[i], dx[i + 1], dx[i + 2]], phi = g(6), d = qexp(phi), E = rotm(d), n = norm(phi);
+    const J = x => { const c = cross(phi, x), cc = cross(phi, c), a = n < 1e-6 ? 0.5 : (1 - Math.cos(n)) / n ** 2, b = n < 1e-3 ? 1 / 6 : (n - Math.sin(n)) / n ** 3; return x.map((v, i) => v + a * c[i] + b * cc[i]); };
+    this.p = add(rmul(E, this.p), J(g(0))); this.v = add(rmul(E, this.v), J(g(3))); this.q = qnorm(qmul(d, this.q));
+    this.ba = add(this.ba, g(9)); this.bg = add(this.bg, g(12)); this.bb += dx[15]; this.gb = add(this.gb, g(16));
+  }
+  asEKF(fn) { const P = this.P; this.P = this.standard(); const r = fn(); this.P = P; return r; }
+  sigma() { return this.asEKF(() => super.sigma()); }
+  nees(truth) { return this.asEKF(() => super.nees(truth)); }
+}
+
+// ---------- ensemble Kalman filter ----------
+// 100 complete copies of the drone, each flown with its own made-up sensor noise. How far the copies disagree stands in for the
+// covariance, so none is carried along. Each copy is corrected toward its own slightly altered version of the reading.
+const COPIES = 100;
+class EnKF extends UKF {
+  constructor(p, yaw, noise) { super(p, yaw, noise); this.r = new Rng(7919); this.adopt(); }
+  adopt() { // draw the copies from a covariance
+    this.points(); const L = this.L; this.E = Array.from({ length: COPIES }, () => { const z = Array.from({ length: N }, () => this.r.n()), d = new Float64Array(N); for (let i = 0; i < N; i++) for (let j = 0; j <= i; j++) d[i] += L[i * N + j] * z[j]; return d; });
+    this.centre(false);
+  }
+  centre(move) { const m = new Float64Array(N); for (const d of this.E) for (let i = 0; i < N; i++) m[i] += d[i] / COPIES; for (const d of this.E) for (let i = 0; i < N; i++) d[i] -= m[i]; if (move) this.correct(m); }
+  predict(imu, dt) {
+    const S = G.sensorSpec, k = this.k, r = this.r, l = this.propagate(this.E, imu, dt), h = Math.sqrt(dt);
+    const sd = [[3, S.acc * k * dt], [6, S.gyro * k * dt], [9, S.accWalk * k * h], [12, S.gyroWalk * k * h], [16, S.gpsDrift * k * Math.sqrt(1 - l * l)]];
+    for (const d of this.E) for (const [i, s] of sd) for (let j = 0; j < 3; j++) d[i + j] += s * r.n();
+    this.centre(true);
+  }
+  update(name, H, y, Rm, t) { return this.fuse(name, this.E.map(d => H.map(h => { let s = 0; for (const [c, f] of h) s += f * d[c]; return s; })), y, Rm, t); }
+  sample(name, z, h, Rm, t) {
+    const Z = this.E.map(d => h([this.p[0] + d[0], this.p[1] + d[1], this.p[2] + d[2]], qmul(this.q, qexp([d[6], d[7], d[8]]))));
+    const mean = z.map((_, a) => Z.reduce((s, x) => s + x[a] / COPIES, 0)); for (const x of Z) for (let a = 0; a < z.length; a++) x[a] -= mean[a];
+    return this.fuse(name, Z, z.map((x, a) => x - mean[a]), Rm, t);
+  }
+  fuse(name, Z, y, Rm, t) { // Z: what each copy expects to read, less the average
+    const m = y.length, st = this.stats[name], E = this.E, W = 1 / (COPIES - 1), idx = y.map((_, i) => i);
+    const S = idx.map(a => idx.map(b => { let s = Rm[a][b]; for (const x of Z) s += W * x[a] * x[b]; return s; })), Si = G.m.solve(S, idx.map(i => idx.map(j => +(i === j))));
+    let nis = 0; for (let a = 0; a < m; a++) for (let b = 0; b < m; b++) nis += y[a] * Si[a][b] * y[b];
+    st.dim = m;
+    if (nis > GATE[m]) { st.rejected++; if (++st.run >= 8) for (const d of E) for (let i = 0; i < 9; i++) d[i] *= 1.22; return false; }
+    st.run = 0; st.used++; st.nis += nis; st.last = t;
+    const L = idx.map(() => new Float64Array(m)), K = new Float64Array(N * m);
+    for (let j = 0; j < m; j++) for (let i = j; i < m; i++) { let s = Rm[i][j]; for (let n = 0; n < j; n++) s -= L[i][n] * L[j][n]; L[i][j] = i === j ? Math.sqrt(Math.max(s, 1e-14)) : s / L[j][j]; }
+    for (let i = 0; i < N; i++) { const c = new Float64Array(m); for (let n = 0; n < COPIES; n++) for (let a = 0; a < m; a++) c[a] += W * E[n][i] * Z[n][a]; for (let b = 0; b < m; b++) for (let a = 0; a < m; a++) K[i * m + b] += c[a] * Si[a][b]; }
+    for (let n = 0; n < COPIES; n++) {
+      const g = idx.map(() => this.r.n()), e = idx.map(a => { let s = -Z[n][a]; for (let b = 0; b <= a; b++) s += L[a][b] * g[b]; return s; });
+      for (let i = 0; i < N; i++) for (let a = 0; a < m; a++) E[n][i] += K[i * m + a] * e[a];
+    }
+    this.centre(false); const dx = new Float64Array(N); for (let i = 0; i < N; i++) for (let a = 0; a < m; a++) dx[i] += K[i * m + a] * y[a];
+    this.correct(dx); return true;
+  }
+  standard() { const P = this.P; for (let i = 0; i < N; i++) for (let j = i; j < N; j++) { let s = 0; for (const d of this.E) s += d[i] * d[j]; P[i * N + j] = P[j * N + i] = s / (COPIES - 1); } return P; }
+  sigma() { this.standard(); return super.sigma(); }
+  nees(truth) { this.standard(); return super.nees(truth); }
 }
 
 // ---------- complementary filter ----------
@@ -191,8 +297,11 @@ class Particle {
 }
 
 G.filters = {
-  ekf: { name: 'Kalman filter', make: G.EKF },
+  ekf: { name: 'Extended Kalman filter', make: G.EKF },
   ukf: { name: 'Unscented Kalman filter', make: UKF },
+  invariant: { name: 'Invariant Kalman filter', make: InvariantEKF },
+  enkf: { name: 'Ensemble Kalman filter', make: EnKF },
+  lqg: { name: 'LQG, with optimal control', make: G.EKF, gains: () => G.lqr() }, // see control.js
   robust: { name: 'Robust Kalman filter', make: RobustEKF },
   comp: { name: 'Complementary filter', make: Complementary },
   particle: { name: 'Particle filter', make: Particle },
@@ -202,7 +311,7 @@ G.startFilter = (kind, start, yaw, noise, from) => {
   const f = new G.filters[kind].make(start, yaw, noise); if (!from) return f;
   const to = f.att || f; for (const k of KEEP) to[k] = from[k]; to.idle = 99;
   if (f.att) f.spread(from.p, from.v, 0.1 * f.k ** 0.5);
-  if (f.P) { if (from.P) f.P.set(from.P); else for (let i = 0; i < 6; i++) f.P[i * (N + 1)] = 0.09 * f.k; }
+  if (f.P) { if (from.P) f.P.set(from.standard ? from.standard() : from.P); else for (let i = 0; i < 6; i++) f.P[i * (N + 1)] = 0.09 * f.k; f.adopt?.(); }
   return f;
 };
 })();

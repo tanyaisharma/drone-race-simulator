@@ -14,8 +14,7 @@ class Race {
     this.quad = new G.Quad(this.course.start, this.course.yaw, new Rng(c.seed * 7 + 1));
     this.windModel = new G.Wind(c, new Rng(c.seed * 7 + 2));
     this.sensors = new G.Sensors({ ...c, noise: c.noise * c.surprise }, new Rng(c.seed * 7 + 3));
-    this.useFilter(c.nav);
-    this.ctl = new G.Controller();
+    this.ctl = new G.Controller(); this.useFilter(c.nav);
     this.k = 0; this.t = 0; this.s = 0; this.rate = 1; this.next = 0; this.total = c.laps * this.course.gates.length;
     this.results = []; this.lapTimes = []; this.done = false; this.outcome = null; this.finish = null;
     this.lastGps = null; this.seen = []; this.log = [];
@@ -23,6 +22,7 @@ class Race {
     this.ref = this.traj.at(0); this.est = this.estimate();
   }
   useFilter(nav) { // raw GPS and perfect knowledge leave the current filter running beside them
+    this.ctl.K = G.filters[nav]?.gains?.() || G.gains;
     const kind = G.filters[nav] ? nav : this.kind || 'ekf'; if (kind === this.kind) return;
     this.ekf = G.startFilter(kind, this.course.start, this.course.yaw, this.cfg.noise, this.ekf); this.kind = kind;
   }
