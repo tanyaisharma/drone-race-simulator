@@ -3,7 +3,8 @@
 const G = globalThis.GNC, { sub, dot, norm, clamp, Rng } = G.m;
 const DT = 0.002, HOLD = 2; // 500 Hz physics, 2 s on the pad before launch
 G.DT = DT;
-G.defaults = { course: 'paddock', laps: 2, pace: 1, wind: 5, windDir: 0.7, gust: 4, noise: 1, seed: 7, gps: true, camera: true, baro: true, mag: true, radio: true, nav: 'ekf' };
+// surprise: how many times worse the sensors are than the filter is told
+G.defaults = { course: 'paddock', laps: 2, pace: 1, wind: 5, windDir: 0.7, gust: 4, noise: 1, surprise: 1, seed: 7, gps: true, camera: true, baro: true, mag: true, radio: true, nav: 'ekf' };
 
 class Race {
   constructor(cfg = {}) {
@@ -14,14 +15,18 @@ class Race {
     this.cross = []; // where the drone went through, or past, each gate
     this.quad = new G.Quad(this.course.start, this.course.yaw, new Rng(c.seed * 7 + 1));
     this.windModel = new G.Wind(c, new Rng(c.seed * 7 + 2));
-    this.sensors = new G.Sensors(c, new Rng(c.seed * 7 + 3));
-    this.ekf = new G.EKF(this.course.start, this.course.yaw, c.noise);
+    this.sensors = new G.Sensors({ ...c, noise: c.noise * c.surprise }, new Rng(c.seed * 7 + 3));
+    this.useFilter(c.nav);
     this.ctl = new G.Controller();
     this.k = 0; this.t = 0; this.s = 0; this.rate = 1; this.next = 0; this.total = c.laps * this.course.gates.length;
     this.results = []; this.lapTimes = []; this.done = false; this.outcome = null; this.finish = null;
     this.lastGps = null; this.seen = []; this.log = [];
     this.sum = { n: 0, est: 0, trk: 0, nees: 0, gps: 0, ng: 0, wind: 0, vmax: 0 };
     this.ref = this.traj.at(0); this.est = this.estimate();
+  }
+  useFilter(nav) { // raw GPS and perfect knowledge leave the current filter running beside them
+    const kind = G.filters[nav] ? nav : this.kind || 'ekf'; if (kind === this.kind) return;
+    this.ekf = G.startFilter(kind, this.course.start, this.course.yaw, this.cfg.noise, this.ekf); this.kind = kind;
   }
   estimate() {
     const e = this.ekf, q = this.quad, nav = this.cfg.nav;
@@ -32,6 +37,7 @@ class Race {
   gate(i) { return this.course.gates[i % this.course.gates.length]; }
   step() {
     if (this.done) return;
+    this.useFilter(this.cfg.nav);
     const c = this.cfg, q = this.quad, e = this.ekf, k = this.k++, prev = q.p;
     const flying = this.t >= HOLD;
     const wind = this.windModel.step(DT, q.p, q.v);
@@ -99,14 +105,14 @@ class Race {
   record(wind) {
     const q = this.quad, e = this.ekf, s = this.sum, sg = e.sigma();
     const est = norm(sub(e.p, q.p)), trk = norm(sub(this.ref.p, q.p)), wx = Math.hypot(wind[0] - this.ctl.wind[0], wind[1] - this.ctl.wind[1]), sp = norm(q.v);
-    s.n++; s.est += est * est; s.trk += trk * trk; s.nees += e.nees(q.p); s.wind += wx * wx; s.vmax = Math.max(s.vmax, sp);
-    this.log.push({ t: this.t - HOLD, est, trk, sig: Math.hypot(...sg), speed: sp, wind: Math.hypot(wind[0], wind[1]), windEst: Math.hypot(this.ctl.wind[0], this.ctl.wind[1]), gps: this.lastGps ? norm(sub(this.lastGps.p, q.p)) : null });
+    s.n++; s.est += est * est; s.trk += trk * trk; s.nees = sg && s.nees !== null ? s.nees + e.nees(q.p) : null; s.wind += wx * wx; s.vmax = Math.max(s.vmax, sp);
+    this.log.push({ t: this.t - HOLD, est, trk, sig: sg && Math.hypot(...sg), speed: sp, wind: Math.hypot(wind[0], wind[1]), windEst: Math.hypot(this.ctl.wind[0], this.ctl.wind[1]), gps: this.lastGps ? norm(sub(this.lastGps.p, q.p)) : null });
   }
   run() { while (!this.done) this.step(); return this.summary(); }
   summary() {
     const s = this.sum, r = x => Math.sqrt(x / Math.max(1, s.n));
     return { outcome: this.outcome, why: this.why, time: this.time ?? null, passed: this.results.filter(x => x.ok).length, total: this.total, laps: this.lapTimes,
-      est: r(s.est), trk: r(s.trk), wind: r(s.wind), nees: s.nees / Math.max(1, s.n), gps: s.ng ? Math.sqrt(s.gps / s.ng) : null, vmax: s.vmax, maxOff: Math.max(0, ...this.results.map(x => x.off || 0)) };
+      est: r(s.est), trk: r(s.trk), wind: r(s.wind), nees: s.nees === null ? null : s.nees / Math.max(1, s.n), gps: s.ng ? Math.sqrt(s.gps / s.ng) : null, vmax: s.vmax, maxOff: Math.max(0, ...this.results.map(x => x.off || 0)) };
   }
 }
 G.Race = Race; G.HOLD = HOLD;

@@ -1,10 +1,10 @@
 {
 const G = GNC, $ = id => document.getElementById(id), { sub, norm } = G.m, calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
-const cfg = { ...G.defaults }, ui = { view: 'brief', cam: 'chase', rate: 1, sheet: false };
+const cfg = { ...G.defaults }, ui = { view: 'brief', test: 'one', cam: 'chase', rate: 1, sheet: false };
 const live = new Set(['wind', 'gust', 'nav', 'gps', 'camera', 'baro', 'mag', 'radio']);
-const sliders = [['pace', 'Pace', 0.5, 2.2, 0.1, x => x.toFixed(1) + '×'], ['wind', 'Wind', 0, 16, 1, x => x + ' m/s'], ['gust', 'Gusts up to', 0, 14, 1, x => x + ' m/s'], ['noise', 'Sensor noise', 0, 5, 0.5, x => x + '×']];
+const sliders = [['pace', 'Pace', 0.5, 2.2, 0.1, x => x.toFixed(1) + '×'], ['wind', 'Wind', 0, 16, 1, x => x + ' m/s'], ['gust', 'Gusts up to', 0, 14, 1, x => x + ' m/s'], ['noise', 'Sensor noise', 0, 5, 0.5, x => x + '×'], ['surprise', 'Sensors worse than expected', 1, 5, 0.5, x => x === 1 ? 'No' : x + '×']];
 const sensors = [['gps', 'GPS'], ['camera', 'Gap camera'], ['baro', 'Barometer'], ['mag', 'Compass'], ['radio', 'Radio beacons']];
-const presets = { 'Race day': {}, 'Storm': { wind: 14, gust: 12 }, 'Noisy, no camera': { camera: false, noise: 3 }, 'Lost signals': { camera: false, radio: false, noise: 3 }, 'Raw GPS': { nav: 'raw' }, 'Flat out': { pace: 2.2, wind: 8 } };
+const presets = { 'Race day': {}, 'Storm': { wind: 14, gust: 12 }, 'Noisy, no camera': { camera: false, noise: 3 }, 'Lost signals': { camera: false, radio: false, noise: 3 }, 'Bad sensors': { surprise: 3 }, 'Raw GPS': { nav: 'raw' }, 'Flat out': { pace: 2.2, wind: 8 } };
 let race, world, playing = false, acc = 0, fixes = [], path = [], lastFix = null, last = 0, tick = 0, busy = false;
 // what the drone has learned, the settings it learned under, its failed tries at this race, and when it flies again
 let lessons = null, knows = '', tried = [], next = null; const TRIES = G.learning.tries, settings = seed => JSON.stringify({ ...cfg, seed: seed ? cfg.seed : 0 });
@@ -12,6 +12,8 @@ let lessons = null, knows = '', tried = [], next = null; const TRIES = G.learnin
 // ---------- build ----------
 const curve = (P, close) => { const n = P.length, at = i => close ? P[(i + n) % n] : P[Math.min(n - 1, Math.max(0, i))]; let d = `M${P[0]}`; for (let i = 0; i < (close ? n : n - 1); i++) { const a = at(i - 1), b = at(i), c = at(i + 1), e = at(i + 2); d += `C${b[0] + (c[0] - a[0]) / 6},${b[1] + (c[1] - a[1]) / 6} ${c[0] - (e[0] - b[0]) / 6},${c[1] - (e[1] - b[1]) / 6} ${c}`; } return d; };
 const drawCourses = () => { $('courses').innerHTML = Object.entries(G.courseNames).map(([k, v]) => { const P = G.course(k, cfg.seed).gates.map(g => [g.p[0], -g.p[1]]); return `<button data-k="${k}"><svg viewBox="-32 -24 64 48" aria-hidden="true"><path d="${curve(P, true)}"/>${P.map(p => `<circle cx="${p[0]}" cy="${p[1]}" r="1.7"/>`).join('')}</svg>${v}</button>`; }).join(''); };
+const called = Object.fromEntries(Object.entries(G.steering).map(([k, v]) => [k, v.split(',')[0].replace(' filter', '')]));
+$('nav').innerHTML = Object.entries(G.steering).map(([k, v]) => `<option value="${k}">${v}</option>`).join('');
 $('presets').innerHTML = Object.keys(presets).map(k => `<button type="button" data-p="${k}">${k}</button>`).join('');
 $('sliders').innerHTML = sliders.map(([k, n, a, b, s]) => `<label for="${k}">${n}<output id="o-${k}"></output><input type="range" id="${k}" min="${a}" max="${b}" step="${s}"></label>`).join('');
 $('sensors').insertAdjacentHTML('beforeend', sensors.map(([k, n]) => `<label for="${k}">${n}<input type="checkbox" id="${k}"></label>`).join(''));
@@ -53,7 +55,7 @@ const fly = go => {
 };
 const hud = () => {
   const q = race.quad, t = Math.max(0, (race.finish ?? race.t) - G.HOLD), w = race.windModel.now || [0, 0, 0];
-  $('r-try').hidden = !tried.length && !race.cfg.lessons; $('r-try').lastChild.textContent = `${race.done && race.outcome !== 'clean' ? tried.length : tried.length + 1}${race.cfg.lessons ? ', learned' : ''}`; $('r-v').textContent = norm(q.v).toFixed(1); $('r-t').textContent = t.toFixed(1) + ' s'; $('r-g').textContent = `${race.results.filter(x => x.ok).length} of ${race.total}`; $('r-e').textContent = (100 * norm(sub(race.ekf.p, q.p))).toFixed(0) + ' cm'; $('r-w').textContent = Math.hypot(w[0], w[1]).toFixed(1) + ' m/s';
+  $('r-nav').lastChild.textContent = called[race.cfg.nav]; $('r-try').hidden = !tried.length && !race.cfg.lessons; $('r-try').lastChild.textContent = `${race.done && race.outcome !== 'clean' ? tried.length : tried.length + 1}${race.cfg.lessons ? ', learned' : ''}`; $('r-v').textContent = norm(q.v).toFixed(1); $('r-t').textContent = t.toFixed(1) + ' s'; $('r-g').textContent = `${race.results.filter(x => x.ok).length} of ${race.total}`; $('r-e').textContent = (100 * norm(sub(race.ekf.p, q.p))).toFixed(0) + ' cm'; $('r-w').textContent = Math.hypot(w[0], w[1]).toFixed(1) + ' m/s';
   $('line').firstChild.style.transform = `scaleX(${Math.min(1, race.s / finishT())})`; race.results.forEach(x => { if (!x.ok) $('line').children[x.gate + 1].classList.add('no'); });
   const me = $('map').lastChild; me.setAttribute('cx', q.p[0]); me.setAttribute('cy', -q.p[1]);
 };
@@ -74,7 +76,7 @@ const charts = () => {
   defs.forEach((d, i) => {
     const c = $('c' + i), W = c.clientWidth, H = c.clientHeight, dpr = Math.min(2, devicePixelRatio), k = d.k || 1; if (c.width !== Math.round(W * dpr) || c.height !== Math.round(H * dpr)) { c.width = Math.round(W * dpr); c.height = Math.round(H * dpr); }
     const x = c.getContext('2d'); x.setTransform(dpr, 0, 0, dpr, 0, 0); x.clearRect(0, 0, W, H); x.font = '13px "Hanken Grotesk",sans-serif';
-    let top = d.min; for (const q of L) { for (const s of d.s) top = Math.max(top, (q[s[1]] || 0) * k); if (d.area) top = Math.max(top, q[d.area[1]] * d.area[3] * k); } top = [1, 2, 4, 5, 10].map(n => n * 10 ** Math.floor(Math.log10(top))).find(n => n >= top - 1e-9);
+    let top = d.min; for (const q of L) { for (const s of d.s) top = Math.max(top, (q[s[1]] || 0) * k); if (d.area) top = Math.max(top, (q[d.area[1]] || 0) * d.area[3] * k); } top = [1, 2, 4, 5, 10].map(n => n * 10 ** Math.floor(Math.log10(top))).find(n => n >= top - 1e-9);
     const X = t => 32 + t / tEnd * (W - 36), Y = v => H - 22 - v / top * (H - 32); x.fillStyle = '#98a1a6'; x.strokeStyle = '#262c30'; x.textBaseline = 'middle';
     for (const f of [0, 0.5, 1]) { const y = Math.round(Y(top * f)) + 0.5; x.beginPath(); x.moveTo(32, y); x.lineTo(W, y); x.stroke(); x.fillText(String(+(top * f).toFixed(2)), 0, y); }
     x.textBaseline = 'alphabetic'; x.fillText('0 s', 32, H - 4); x.textAlign = 'right'; x.fillText(tEnd.toFixed(0) + ' s', W, H - 4); x.textAlign = 'left';
@@ -82,13 +84,14 @@ const charts = () => {
     if (d.area && L.length > 1) { x.fillStyle = d.area[2]; x.beginPath(); x.moveTo(X(L[0].t), Y(0)); for (let j = 0; j < L.length; j += st) x.lineTo(X(L[j].t), Y(L[j][d.area[1]] * d.area[3] * k)); x.lineTo(X(L[L.length - 1].t), Y(0)); x.fill(); }
     for (const [, f, v] of d.s) { x.strokeStyle = v; x.lineWidth = 1.75; x.beginPath(); let on = false; for (let j = 0; j < L.length; j += st) { const q = L[j][f]; if (q === null) { on = false; continue; } x[on ? 'lineTo' : 'moveTo'](X(L[j].t), Y(q * k)); on = true; } x.stroke(); }
     if (r && hover !== null) { x.strokeStyle = '#eef2f3'; x.lineWidth = 1; x.beginPath(); x.moveTo(X(r.t), 8); x.lineTo(X(r.t), H - 22); x.stroke(); }
-    $('l' + i).innerHTML = [...d.s, ...(d.area ? [d.area] : [])].map(s => { const v = r?.[s[1]]; return `<span><i style="--c:${s[2]}"></i>${s[0]} ${v == null ? '–' : (v * k * (s[3] || 1)).toFixed(d.dp) + ' ' + d.u}</span>`; }).join('') + (r && hover !== null ? `<span>at ${r.t.toFixed(1)} s</span>` : '');
+    $('l' + i).innerHTML = [...d.s, ...(d.area ? [d.area] : [])].map(s => { const v = r?.[s[1]]; return `<span><i style="--c:${s[2]}"></i>${s[0]} ${v == null ? s[1] === 'sig' && r ? 'not kept by this filter' : '–' : (v * k * (s[3] || 1)).toFixed(d.dp) + ' ' + d.u}</span>`; }).join('') + (r && hover !== null ? `<span>at ${r.t.toFixed(1)} s</span>` : '');
   });
 };
 
 // ---------- trials ----------
-let job = 0, out = [], ranKey = '';
-const tKey = () => settings(false) + $('learn').checked;
+let job = 0, out = [], ran = { one: '', all: '' };
+const tKey = () => ui.test === 'one' ? settings(false) + $('learn').checked : JSON.stringify({ ...cfg, seed: 0, nav: '' });
+const halt = whole => { job++; if (busy && whole) ran[ui.test] = ''; busy = false; $('t-run').textContent = 'Run again'; }; // whole: start afresh next time
 const bars = () => {
   const top = Math.max(0.01, ...out.filter(x => x.r.outcome === 'clean').map(x => x.r.est)); $('bars').innerHTML = out.map(({ r, c, n }) => { const won = r.outcome === 'clean', how = `Seed ${c.seed}: ${won ? `clean${n > 1 ? ` on try ${n}` : ''}, ${r.time.toFixed(2)} s` : say(r.why) + (n > 1 ? `, after ${n} tries` : '')}`; return `<button class="${won ? n > 1 ? 'again' : '' : 'no'}" data-s="${c.seed}" aria-label="Fly ${how}" title="${how}"><i style="height:${won ? Math.max(3, r.est / top * 92) : 100}%"></i></button>`; }).join('');
   const ok = out.filter(x => x.r.outcome === 'clean'), saved = ok.filter(x => x.n > 1).length, t = ok.map(x => x.r.time).sort((a, b) => a - b); $('t-n').textContent = `${ok.length} of ${out.length} clean`;
@@ -96,14 +99,40 @@ const bars = () => {
   $('t-k').textContent = `Filter error for each seed, tallest ${(top * 100).toFixed(0)} cm. ${saved ? 'Blue bars learned from a failed try. ' : ''}${ok.length < out.length ? 'Failed races are rust. ' : ''}Pick a bar to watch that race.`;
 };
 const trials = () => {
-  const id = ++job, c = { ...cfg }, learn = $('learn').checked; let known = null; out = []; ranKey = tKey(); busy = true; $('t-run').textContent = 'Stop'; bars();
+  const id = ++job, c = { ...cfg }, learn = $('learn').checked; let known = null; out = []; ran.one = tKey(); busy = true; $('t-run').textContent = 'Stop'; bars();
   const go = () => { if (id !== job) return; const k = { ...c, seed: out.length + 1 }; const from = known, all = learn ? G.attempts(k, known) : { runs: [new G.Race(k).run()], lessons: null }; known = G.carryOver(c, all.lessons); out.push({ c: k, r: all.runs[all.runs.length - 1], n: all.runs.length, from }); bars(); if (out.length < 40) setTimeout(go, 16); else { busy = false; $('t-run').textContent = 'Run again'; } }; setTimeout(go, 60);
 };
-$('t-run').onclick = () => { if (busy) { job++; busy = false; $('t-run').textContent = 'Run again'; } else trials(); };
-$('bars').onclick = e => { const s = e.target.closest('button')?.dataset.s; if (!s) return; Object.assign(cfg, out[s - 1].c); lessons = out[s - 1].from; knows = settings(true); job++; if (busy) { busy = false; $('t-run').textContent = 'Run again'; } ui.view = 'fly'; restart(true); };
+// Every filter flies the same races. One column is one race, so a column shows which filters that weather beat.
+const RACES = 20; let duel = null;
+const versus = () => {
+  const { rows, cells, n } = duel, top = Math.max(0.01, ...Object.values(cells).flat().filter(r => r.outcome === 'clean').map(r => r.est)), F = rows().filter(r => G.filters[r.nav] && r.races), done = n === duel.queue.length;
+  const best = F.sort((a, b) => b.clean - a.clean || a.err - b.err)[0], tied = F.filter(r => r.clean === best.clean), names = tied.map(r => called[r.nav].toLowerCase());
+  $('t-n').textContent = !done ? `Race ${Math.min(RACES, Math.floor(n / rows().length) + 1)} of ${RACES}` : !best.clean ? 'None got through' : tied.length > 1 ? `${tied.length} filters tied` : `${called[best.nav]} leads`;
+  $('t-s').textContent = !done ? 'Every filter flies the same course, gusts and sensor faults, one try each.' : !best.clean ? 'No filter flew a clean race in these conditions.' : tied.length > 1 ? `Each had ${best.clean} of ${RACES} clean races. ${called[best.nav]} was closest to its true position, typically ${(100 * best.err).toFixed(0)} cm off.${tied.length === F.length ? ' Worse sensors or stronger wind would separate them.' : ''}` : `${best.clean} of ${RACES} clean races, typically ${(100 * best.err).toFixed(0)} cm from where it thought it was.`;
+  $('t-k').textContent = `Each column is one race. Bars show position error, tallest ${(top * 100).toFixed(0)} cm, and rust means it failed. Pick a bar to watch that race.`;
+  $('duel').innerHTML = `<div class="h"><span></span><span></span><span>Clean</span><span>Error</span><span>Time</span></div>` + rows().map(r => `<div class="${G.filters[r.nav] ? '' : 'ref'}"><span>${called[r.nav]}</span><div>${cells[r.nav].map((x, i) => { const won = x.outcome === 'clean', how = `${called[r.nav]}, seed ${i + 1}: ${won ? `clean, ${x.time.toFixed(2)} s` : say(x.why)}`; return `<button class="${won ? '' : 'no'}" data-v="${r.nav}" data-s="${i + 1}" aria-label="Fly ${how}" title="${how}"><i style="height:${won ? Math.max(10, (r.nav === 'truth' ? 0 : x.est) / top * 100) : 100}%"></i></button>`; }).join('')}</div><span>${r.races ? `${r.clean} of ${r.races}` : '–'}</span><span>${r.err === null ? '–' : (100 * r.err).toFixed(0) + ' cm'}</span><span>${r.time === null ? '–' : r.time.toFixed(2) + ' s'}</span></div>`).join('');
+};
+const compare = () => {
+  const id = ++job, c = { ...cfg }, m = G.comparison(c, Array.from({ length: RACES }, (_, i) => i + 1)), cells = Object.fromEntries(Object.keys(G.steering).map(k => [k, []])); let r = null;
+  duel = { c, cells, rows: m.table, queue: m.queue, n: 0 }; ran.all = tKey(); busy = true; $('t-run').textContent = 'Stop'; versus();
+  const go = () => {
+    if (id !== job) return; if (ui.view !== 'trials') return setTimeout(go, 300); // leave the processor to the flight
+    const q = m.queue[duel.n], end = performance.now() + 24; r ||= m.ready(q); while (!r.done && performance.now() < end) for (let i = 0; i < 25; i++) r.step(); // short slices, so the page stays responsive
+    if (r.done) { cells[q.nav].push(m.fly(q, r)); r = null; duel.n++; versus(); if (duel.n === m.queue.length) { busy = false; $('t-run').textContent = 'Run again'; return; } }
+    setTimeout(go, 0);
+  }; setTimeout(go, 60);
+};
+const test = again => {
+  const all = ui.test === 'all'; $('duel').hidden = !all; $('bars').hidden = all; for (const b of $('t-m').children) b.setAttribute('aria-pressed', b.dataset.m === ui.test);
+  if (again || ran[ui.test] !== tKey()) all ? compare() : trials(); else all ? versus() : bars();
+};
+$('t-m').onclick = e => { const m = e.target.dataset.m; if (!m || m === ui.test) return; if (busy) halt(true); ui.test = m; test(); };
+$('duel').onclick = e => { const b = e.target.closest('button'); if (!b) return; if (busy) halt(true); Object.assign(cfg, duel.c, { nav: b.dataset.v, seed: +b.dataset.s }); lessons = null; ui.view = 'fly'; restart(true); };
+$('t-run').onclick = () => busy ? halt() : test(true);
+$('bars').onclick = e => { const s = e.target.closest('button')?.dataset.s; if (!s) return; Object.assign(cfg, out[s - 1].c); lessons = out[s - 1].from; knows = settings(true); if (busy) halt(); ui.view = 'fly'; restart(true); };
 
 // ---------- input ----------
-const go = v => { const was = ui.view; ui.view = v; if (v === 'trials') { playing = false; next = null; if (ranKey !== tKey()) trials(); } if (v === 'brief' && was !== 'brief') return restart(false); if ((v === 'fly' || v === 'telemetry') && (was === 'brief' || was === 'trials') && !race.done) playing = true; show(); charts(); };
+const go = v => { const was = ui.view; ui.view = v; if (v === 'trials') { playing = false; next = null; test(); } if (v === 'brief' && was !== 'brief') return restart(false); if ((v === 'fly' || v === 'telemetry') && (was === 'brief' || was === 'trials') && !race.done) playing = true; show(); charts(); };
 document.querySelector('nav').onclick = e => { if (e.target.dataset.go) go(e.target.dataset.go); };
 $('cond').onclick = () => { ui.sheet = !ui.sheet; show(); };
 addEventListener('keydown', e => { if (e.key === 'Escape' && ui.sheet) { ui.sheet = false; show(); $('cond').focus(); } });
@@ -114,15 +143,15 @@ $('play').onclick = () => { if (next) fly(true); else if (race.done) restart(tru
 $('rate').onclick = () => { ui.rate = { 1: 2, 2: 0.25, 0.25: 0.5, 0.5: 1 }[ui.rate]; show(); };
 $('cam').onclick = e => { if (e.target.dataset.c) { ui.cam = e.target.dataset.c; show(); } };
 $('sheet').onsubmit = e => e.preventDefault();
-const change = (k, v) => { cfg[k] = v; if (live.has(k)) { race.cfg[k] = v; show(); } else { if (k === 'seed') drawCourses(); restart(playing || (ui.view !== 'brief' && ui.view !== 'trials')); } if (ui.view === 'trials') trials(); };
+const change = (k, v) => { cfg[k] = v; if (live.has(k)) { race.cfg[k] = v; show(); } else { if (k === 'seed') drawCourses(); restart(playing || (ui.view !== 'brief' && ui.view !== 'trials')); } if (ui.view === 'trials') test(); };
 for (const [k] of sliders) $(k).addEventListener(live.has(k) ? 'input' : 'change', () => change(k, +$(k).value));
 for (const [k, , , , , f] of sliders) if (!live.has(k)) $(k).addEventListener('input', () => { $('o-' + k).textContent = f(+$(k).value); });
-$('learn').onchange = () => { if (!$('learn').checked && next) { next = null; debrief(); } show(); if (ui.view === 'trials') trials(); };
+$('learn').onchange = () => { if (!$('learn').checked && next) { next = null; debrief(); } show(); if (ui.view === 'trials') test(); };
 $('forget').onclick = () => { lessons = null; restart(ui.view === 'fly' || ui.view === 'telemetry'); };
 for (const [k] of sensors) $(k).onchange = () => change(k, $(k).checked);
 $('nav').onchange = () => change('nav', $('nav').value); $('laps').onchange = () => change('laps', +$('laps').value);
 $('seed').onchange = () => change('seed', Math.min(99999, Math.max(1, Math.round(+$('seed').value) || 1)));
-$('presets').onclick = e => { const p = e.target.dataset.p; if (!p) return; Object.assign(cfg, G.defaults, presets[p], { seed: cfg.seed, course: cfg.course, laps: cfg.laps }); restart(ui.view === 'fly' || ui.view === 'telemetry'); if (ui.view === 'trials') trials(); };
+$('presets').onclick = e => { const p = e.target.dataset.p; if (!p) return; Object.assign(cfg, G.defaults, presets[p], { seed: cfg.seed, course: cfg.course, laps: cfg.laps }); restart(ui.view === 'fly' || ui.view === 'telemetry'); if (ui.view === 'trials') test(); };
 
 // ---------- loop ----------
 const frame = now => {
@@ -148,7 +177,7 @@ const frame = now => {
 const boot = d => {
   if (d?.cfg) Object.assign(cfg, d.cfg); if (d?.ui) Object.assign(ui, d.ui); drawCourses();
   try { world = makeWorld($('gl')); } catch (e) { console.warn('No 3D view:', e.message); }
-  restart(ui.view === 'fly' || ui.view === 'telemetry'); if (ui.view === 'trials') trials(); requestAnimationFrame(frame);
+  restart(ui.view === 'fly' || ui.view === 'telemetry'); if (ui.view === 'trials') test(); requestAnimationFrame(frame);
 };
 const dockSize = new ResizeObserver(() => { if (race) { document.documentElement.style.setProperty('--dock', $('dock').offsetHeight + 'px'); charts(); } }); dockSize.observe($('dock'));
 window.claude?.hot?.snapshot(() => ({ cfg, ui }));
