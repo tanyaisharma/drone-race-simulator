@@ -87,37 +87,23 @@ const guess = (pts, lim) => {
 // least upward thrust (m/s^2). Near free fall the motors idle and steadying the drone would push it upward.
 G.dive = 5;
 const limits = pace => ({ f: G.g * (1 + pace), v: 14 * Math.sqrt(pace), w: 5 + 1.5 * pace, t: 2.9 * G.g, up: 0.3, dive: G.dive });
-const line = (start, g, laps, via) => {
+const line = (start, g, laps) => {
   const last = g[(laps * g.length - 1) % g.length], prev = g[g.length - 2].p, pts = [start];
-  for (let l = 0; l < laps; l++) g.forEach((x, i) => { if (via && l + i > 0) pts.push(via[i]); pts.push(x.p); });
+  for (let l = 0; l < laps; l++) for (const x of g) pts.push(x.p);
   const out = last.n || G.m.unit([last.p[0] - prev[0], last.p[1] - prev[1], 0]);
   pts.push([last.p[0] + 9 * out[0], last.p[1] + 9 * out[1], Math.max(2, last.p[2] - 0.5)]);
   return pts;
 };
 
-// Flight paths to choose from. All go through every gate in order; the others bend away from the racing line
-// between gates, by `out` metres to the outside of the turn (negative: inside).
-G.paths = {
-  racing: { name: 'Racing line' },
-  wide: { name: 'Wide line', out: 1.5 },
-  tight: { name: 'Tight line', out: -1 },
-};
-// One extra waypoint per leg: the middle of the racing line's leg into gate i, moved sideways.
-const bend = (course, base, path, size) => course.gates.map((g, i) => {
-  const n = course.gates.length, k = n + i, p = base.seg(k, 0.5, 0), v = base.seg(k, 0.5, 1), a = base.seg(k, 0.5, 2), h = Math.hypot(v[0], v[1]) || 1;
-  const left = [-v[1] / h, v[0] / h], side = a[0] * left[0] + a[1] * left[1] > 0 ? -1 : 1; // the outside is away from the turn
-  return [p[0] + side * size * path.out * left[0], p[1] + side * size * path.out * left[1], Math.max(1.6, p[2])];
-});
-
 // Coordinate search over segment times. A change is kept only if it lowers lap time plus penalties for
 // flying low or entering a gate at a steep angle.
-const optimise = (start, g, lim, via) => {
-  const m = via ? 2 : 1, n = m * g.length, pts = line(start, g, 2, via).slice(0, n + 3 * m + 1), best = { J: Infinity };
+const optimise = (start, g, lim) => {
+  const n = g.length, pts = line(start, g, 2).slice(0, n + 4), best = { J: Infinity };
   const cost = T => {
     const tr = new Trajectory(pts, T), x = tr.slowdown(lim); let pen = 0;
     for (let i = 0; i < tr.n; i++) {
       for (let q = 0; q < 12; q++) { const z = tr.seg(i, q / 12, 0)[2], lo = i === 0 ? Math.min(1, 0.1 + q / 4 * (q / 12)) : 1.3; if (z < lo) pen += (lo - z) * 0.3; }
-      if (i > 0 && (i - 1) % m === 0) { const v = tr.seg(i, 0, 1), c = dot(v, g[(i - 1) / m % g.length].n) / norm(v); pen += Math.max(0, 0.87 - c) * 4; }
+      if (i > 0) { const v = tr.seg(i, 0, 1), c = dot(v, g[(i - 1) % n].n) / norm(v); pen += Math.max(0, 0.87 - c) * 4; }
     }
     return { J: tr.total * x + pen, T, x };
   };
@@ -141,36 +127,13 @@ const faces = (start, g) => {
   return g.map((_, i) => { const v = tr.seg(n + i + 1, 0, 1); return Math.atan2(v[1], v[0]); });
 };
 
-// Does the planned line keep the drone, plus some room for error, off the ground and every gate frame?
-const clear = (tr, gates) => {
-  const lo = G.gateSize.inner - G.vehicle.radius - 0.35, hi = G.gateSize.outer + G.vehicle.radius + 0.35; let a = tr.at(0).p;
-  for (let t = 0.02; t < tr.total; t += 0.02) {
-    const b = tr.at(t).p; if (b[2] < (t < tr.gateT[0] ? tr.pts[0][2] - 0.02 : 1)) return false;
-    for (const g of gates) {
-      const da = dot(sub(a, g.p), g.n), db = dot(sub(b, g.p), g.n); if (da * db > 0 || da === db) continue;
-      const x = sub(b, g.p), off = Math.max(Math.abs(dot(x, g.l)), Math.abs(x[2])); if (off > lo && off < hi) return false;
-    }
-    a = b;
-  }
-  return true;
-};
-
 const cache = new Map(); // batch runs reuse the same line
-G.plan = (course, laps, pace, key, path = 'racing') => {
-  if (path === 'racing') return build(course, laps, pace, key);
-  const k = key && key + ',' + path; if (k && cache.has(k)) return cache.get(k);
-  const base = build(course, 2, pace, key && 'base,' + key); let tr;
-  for (const size of [1, 0.7, 0.4, 0.2]) { tr = build(course, laps, pace, null, bend(course, base, G.paths[path], size)); if (clear(tr, course.gates)) break; } // a smaller bend if the full one would brush a gate or the ground
-  if (k) cache.set(k, tr);
-  return tr;
-};
-const build = (course, laps, pace, key, via) => {
+G.plan = (course, laps, pace, key) => {
   if (key && cache.has(key)) return cache.get(key);
-  const g = course.gates, lim = limits(pace), m = via ? 2 : 1, n = m * g.length; // m: segments per leg
-  const T1 = optimise(course.start, g, lim, via), pts = line(course.start, g, laps, via);
+  const g = course.gates, n = g.length, lim = limits(pace), T1 = optimise(course.start, g, lim), pts = line(course.start, g, laps);
   const T = pts.slice(1).map((_, i) => i === 0 ? T1[0] : T1[1 + (i - 1) % n]); // start leg, then the lap repeated
   // Run-off: brake after the last gate, bending away if straight on would meet another gate or the ground.
-  const last = g[(laps * g.length - 1) % g.length], far = 0.055 * lim.v ** 2; let tr, best = -Infinity, x0 = 0;
+  const last = g[(laps * n - 1) % n], far = 0.055 * lim.v ** 2; let tr, best = -Infinity, x0 = 0;
   search: for (const [time, up] of [[2.5, 0.5], [2, 3], [1.6, 5]]) for (const turn of [0, 0.6, -0.6, 1.2, -1.2]) {
     pts[pts.length - 1] = [last.p[0] + far * Math.cos(last.yaw + turn), last.p[1] + far * Math.sin(last.yaw + turn), Math.max(3, last.p[2] + up)];
     T[T.length - 1] = time * far / lim.v + 0.5;
@@ -182,8 +145,20 @@ const build = (course, laps, pace, key, via) => {
     if (room > best) { best = room; tr = c; }
     if (room > 2.4) break search;
   }
-  tr.gateT = Array.from({ length: laps * g.length }, (_, i) => tr.t0[1 + i * m]); // when the plan reaches each gate
-  if (key) { if (cache.size > 60) cache.clear(); cache.set(key, tr); }
+  tr.gateT = tr.t0.slice(1, -1); // when the plan reaches each gate
+  if (key) { if (cache.size > 40) cache.clear(); cache.set(key, tr); }
   return tr;
+};
+
+// The racing line, corrected by what past failures taught (see learn.js): `aim` moves the point flown at each gate
+// passage, in metres [left, up] of its centre, and `care` stretches the time spent around each gate.
+G.adapt = (course, laps, pace, key, { aim = [], care = [] }) => {
+  const base = G.plan(course, laps, pace, key), n = course.gates.length;
+  const pts = base.pts.map((p, i) => {
+    const a = aim[i - 1], g = course.gates[(i - 1) % n]; return i === 0 || i === base.n || !a ? p : [p[0] + a[0] * g.l[0], p[1] + a[0] * g.l[1], Math.max(0.8, p[2] + a[1])];
+  });
+  const slow = k => k < 0 ? 1 : care[k % n] || 1, T = base.T.map((t, i) => t * Math.sqrt(slow(i - 1) * slow(i === base.n - 1 ? i - 1 : i)));
+  const raw = new Trajectory(pts, T), x = Math.max(1, raw.slowdown(limits(pace))), tr = x > 1 ? new Trajectory(pts, T.map(t => t * x)) : raw;
+  tr.gateT = tr.t0.slice(1, -1); return tr;
 };
 })();

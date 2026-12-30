@@ -3,13 +3,15 @@
 const G = globalThis.GNC, { sub, dot, norm, clamp, Rng } = G.m;
 const DT = 0.002, HOLD = 2; // 500 Hz physics, 2 s on the pad before launch
 G.DT = DT;
-G.defaults = { course: 'paddock', laps: 2, pace: 1, wind: 5, windDir: 0.7, gust: 4, noise: 1, seed: 7, gps: true, camera: true, baro: true, mag: true, radio: true, nav: 'ekf', path: 'racing' };
+G.defaults = { course: 'paddock', laps: 2, pace: 1, wind: 5, windDir: 0.7, gust: 4, noise: 1, seed: 7, gps: true, camera: true, baro: true, mag: true, radio: true, nav: 'ekf' };
 
 class Race {
   constructor(cfg = {}) {
     const c = this.cfg = { ...G.defaults, ...cfg };
     this.course = G.course(c.course, c.seed);
-    this.traj = G.plan(this.course, c.laps, c.pace, [c.course, c.course === 'random' ? c.seed : 0, c.laps, c.pace].join(), c.path);
+    const key = [c.course, c.course === 'random' ? c.seed : 0, c.laps, c.pace].join();
+    this.traj = c.lessons ? G.adapt(this.course, c.laps, c.pace, key, c.lessons) : G.plan(this.course, c.laps, c.pace, key);
+    this.cross = []; // where the drone went through, or past, each gate
     this.quad = new G.Quad(this.course.start, this.course.yaw, new Rng(c.seed * 7 + 1));
     this.windModel = new G.Wind(c, new Rng(c.seed * 7 + 2));
     this.sensors = new G.Sensors(c, new Rng(c.seed * 7 + 3));
@@ -78,6 +80,9 @@ class Race {
       if (da * db > 0 || da === db) continue;
       const f = da / (da - db), x = sub([0, 1, 2].map(j => a[j] + f * (b[j] - a[j])), g.p);
       const off = Math.max(Math.abs(dot(x, g.l)), Math.abs(x[2]));
+      if (db > da && this.next < this.total && i === this.next % gs.length && off < 10) {
+        const e = sub(this.est.p, b); this.cross[this.next] = { miss: [dot(x, g.l), x[2]], nav: [dot(e, g.l), e[2]] };
+      }
       if (off > S.inner - rad && off < S.outer + rad) { this.hitGate = i; return end('crash', `clipped gate ${i + 1}`); }
       if (off <= S.inner - rad && db > da && this.next < this.total && i === this.next % gs.length) this.score(true, norm(x));
     }
@@ -104,15 +109,5 @@ class Race {
       est: r(s.est), trk: r(s.trk), wind: r(s.wind), nees: s.nees / Math.max(1, s.n), gps: s.ng ? Math.sqrt(s.gps / s.ng) : null, vmax: s.vmax, maxOff: Math.max(0, ...this.results.map(x => x.off || 0)) };
   }
 }
-// After a failed race, the next flight path to try under the same conditions, or null if there is none left.
-G.nextPath = race => {
-  const ids = Object.keys(G.paths); return ['crash', 'missed', 'timeout'].includes(race.outcome) && ids[ids.indexOf(race.cfg.path) + 1] || null;
-};
-// Flies a race, and flies it again on each other path until one is clean. Returns every attempt, in order.
-G.attempts = cfg => {
-  const out = []; let path = 'racing';
-  while (path) { const race = new Race({ ...cfg, path }); out.push({ path, ...race.run() }); path = G.nextPath(race); }
-  return out;
-};
 G.Race = Race; G.HOLD = HOLD;
 })();
