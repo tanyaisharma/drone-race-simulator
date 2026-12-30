@@ -1,79 +1,57 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <title>Drone race simulator</title>
-<meta name="claude:search" content="Interactive 3D drone racing simulator where a quadrotor flies itself through gates in gusty wind using noisy sensors and a Kalman filter. Change the course, wind, pace and sensor noise, switch sensors off mid-flight, and run batches of 40 seeded races. Green airfield scene with orange gates and live error charts. Also: quadcopter autopilot, GNC, EKF, state estimation demo.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<link href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&display=swap" rel="stylesheet">
-<style>
-:root{color-scheme:light dark;--bg:light-dark(#ffffff,#12201a);--ink:light-dark(#14231b,#eef5ef);--mute:light-dark(#52635a,#a9bbb0);--line:light-dark(#d3ddd6,#2f443a);--field:light-dark(#e6f0e2,#1b2f25);--act:light-dark(#c83f0c,#ff8350);--on:light-dark(#ffffff,#1c0d05);--est:light-dark(#1f6fd6,#5598e7);--raw:light-dark(#d9541e,#e0662f);--band:light-dark(#c9dcf5,#25425f)}
-:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
-*{box-sizing:border-box;min-width:0}
-body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Overpass,system-ui,sans-serif;overflow-x:clip}
-h1{font-size:24px;line-height:1.1;margin:0;font-weight:800}h2{font-size:26px;line-height:1.1;margin:0 0 6px;font-weight:800}h3{font-size:16px;margin:0;font-weight:600}p{margin:0;max-width:68ch}
-.wrap{max-width:1240px;margin:auto;padding:28px 16px}
-#app{display:grid;grid-template-columns:minmax(0,1fr)}
-#stage{position:relative;height:min(64vh,620px);min-height:400px;background:light-dark(#cfe6ee,#1a2b33);overflow:hidden;touch-action:pan-y}
-#stage canvas{display:block;width:100%;height:100%;cursor:grab}
-#hud{position:absolute;inset:auto 0 0 0;display:flex;flex-wrap:wrap;gap:4px 26px;padding:10px 16px;background:light-dark(#fffffff0,#12201af0);font-variant-numeric:tabular-nums}
-#hud div{font-size:14px;color:var(--mute)}#hud b{display:block;font-size:22px;line-height:1.15;color:var(--ink);font-weight:800}
-#key{position:absolute;top:12px;left:12px;background:light-dark(#fffffff0,#12201af0);padding:8px 12px;border-radius:6px;font-size:14px;display:grid;gap:2px}
-#key span::before{content:"";display:inline-block;width:14px;height:4px;margin-right:8px;vertical-align:middle;border-radius:2px;background:var(--c);box-shadow:0 0 0 1px var(--mute)}
-#msg{position:absolute;top:12px;right:12px;max-width:min(320px,55%);background:var(--act);color:var(--on);padding:10px 14px;border-radius:6px;font-weight:600}#msg[hidden]{display:none}
-#panel{background:var(--field);padding:14px 16px;display:grid;gap:9px;align-content:start}
-label,legend{font-size:15px;font-weight:600}label output{float:right;font-weight:400;font-variant-numeric:tabular-nums}
-input,select,button{font:inherit;color:inherit}input[type=range]{width:100%;height:28px;margin:0;accent-color:var(--act);display:block}
-select,input[type=number]{width:100%;min-height:44px;padding:0 10px;border:1px solid var(--mute);border-radius:6px;background:var(--bg);font-size:16px}
-button{min-height:44px;padding:0 14px;border:1px solid var(--mute);border-radius:6px;background:var(--bg);cursor:pointer;font-weight:600}
-button:hover{border-color:var(--ink)}button.main,button[aria-pressed=true]{background:var(--act);border-color:var(--act);color:var(--on)}
-:focus-visible{outline:3px solid var(--est);outline-offset:2px}
-fieldset{border:0;padding:0;margin:0;display:grid;grid-template-columns:1fr 1fr;gap:0 10px}legend{padding:0}
-fieldset label{font-weight:400;display:flex;align-items:center;gap:8px;min-height:38px}input[type=checkbox]{width:20px;height:20px;accent-color:var(--act)}
-.two{display:grid;grid-template-columns:1fr 1fr;gap:12px}.row{display:flex;flex-wrap:wrap;gap:8px}
-#bar{display:flex;flex-wrap:wrap;gap:8px;padding:12px 16px;align-items:center;border-bottom:1px solid var(--line)}#bar h1{margin-right:auto;padding-right:16px}
-#bar select{width:auto}.note{color:var(--mute);font-size:14px}
-#charts{display:grid;gap:28px;margin-top:18px}#charts canvas{width:100%;height:170px;display:block;touch-action:pan-y}
-.leg{display:flex;flex-wrap:wrap;gap:0 18px;font-size:14px;color:var(--mute);font-variant-numeric:tabular-nums}.leg i{display:inline-block;width:14px;height:4px;border-radius:2px;margin-right:6px;vertical-align:middle}
-.batch{background:var(--field)}#cells{display:grid;grid-template-columns:repeat(auto-fill,minmax(52px,1fr));gap:6px;margin-top:16px}
-#cells button{padding:0;font-variant-numeric:tabular-nums}#cells .ok{background:var(--est);border-color:var(--est);color:light-dark(#fff,#071425)}#cells .no{border:2px solid var(--act)}
-#sum{font-size:18px;margin-top:14px;min-height:28px}
-ol{list-style:none;margin:18px 0 0;padding:0;display:grid;gap:18px 28px;grid-template-columns:repeat(auto-fit,minmax(230px,1fr))}ol h3{font-size:18px}
-@media(min-width:900px){#app{grid-template-columns:minmax(0,1fr) 320px}#bar{grid-column:1/3}#stage{height:auto;min-height:660px}#charts{grid-template-columns:repeat(3,minmax(0,1fr))}}
-@media(max-width:560px){#hud{gap:2px 16px;padding:8px 12px}#hud b{font-size:18px}#key{font-size:13px}}
-</style></head><body>
-<main id="app">
- <div id="bar"><h1>Drone race simulator</h1>
-  <button id="play" class="main">Pause</button><button id="again">Restart</button>
-  <select id="rate" aria-label="Playback speed"><option value="0.25">¼ speed</option><option value="0.5">½ speed</option><option value="1" selected>Real time</option><option value="2">2× speed</option></select>
-  <select id="view" aria-label="Camera"><option value="chase">Chase camera</option><option value="fpv">Onboard camera</option><option value="over">Overview</option></select>
+<link rel="stylesheet" href="ui/app.css">
+</head><body data-view="brief">
+<canvas id="gl" aria-label="3D view of the course"></canvas>
+<p id="blank" hidden>This browser can’t show the 3D view. The race still runs, and Telemetry and Trials work.</p>
+<header>
+ <b>Drone race simulator</b>
+ <nav aria-label="Views"><button data-go="brief">Course</button><button data-go="fly">Flight</button><button data-go="telemetry">Telemetry</button><button data-go="trials">Trials</button></nav>
+ <button id="cond" aria-expanded="false" aria-controls="sheet">Conditions</button>
+</header>
+
+<div id="tag" aria-hidden="true"><b></b><span></span></div>
+<svg id="map" aria-hidden="true"></svg>
+
+<section id="brief">
+ <h1 id="name">Paddock</h1>
+ <dl id="facts"></dl>
+</section>
+<section id="debrief" role="status" hidden><h2 id="d-t"></h2><p id="d-s"></p><p id="d-d"></p><p id="d-l"></p></section>
+<section id="hurt" aria-label="Damage" hidden><svg viewBox="-50 -50 100 100" aria-hidden="true"></svg><div><b></b><p></p></div></section>
+
+<div id="dock">
+ <div id="pick"><div id="courses"></div><button id="launch"><span>Launch</span><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M8 24h31M26 10l14 14-14 14"/></svg></button></div>
+ <section id="tele" aria-label="Telemetry"></section>
+ <section id="trial" aria-label="Trials">
+  <div><div class="seg" id="t-m" role="group" aria-label="What to test"><button data-m="one">This filter</button><button data-m="all">All filters</button></div><h2 id="t-n">0 of 40 clean</h2><p id="t-s"></p><button id="t-run">Stop</button></div>
+  <div><p id="t-k"></p><div id="bars"></div><div id="duel" hidden></div></div>
+ </section>
+ <div id="deck">
+  <div id="line" aria-hidden="true"><i></i></div>
+  <div id="read">
+   <div class="big"><b id="r-v">0.0</b><span>m/s</span></div>
+   <div id="r-nav"><span>Steering by</span><b></b></div><div id="r-try" hidden><span>Try</span><b></b></div><div><span>Time</span><b id="r-t">0.0 s</b></div><div><span>Gaps</span><b id="r-g">0 of 16</b></div><div><span>Position error</span><b id="r-e">0 cm</b></div><div><span>Wind</span><b id="r-w">0.0 m/s</b></div>
+   <div id="ctl"><div class="seg" id="cam" role="group" aria-label="Camera"><button data-c="chase">Chase</button><button data-c="fpv">Onboard</button><button data-c="over">Overview</button></div>
+   <button id="rate" aria-label="Playback speed">1×</button><button id="again">Restart</button><button id="play">Pause</button></div>
+  </div>
  </div>
- <div id="stage" aria-label="3D view of the race"><canvas id="gl"></canvas>
-  <div id="key"><span style="--c:#fff">Flown path</span><span style="--c:#2f86f0">Where the filter thinks it is</span><span style="--c:#ffd21f">GPS fixes</span></div>
-  <div id="msg" role="status" hidden></div>
-  <div id="hud"><div>Time<b id="h-t">0.0 s</b></div><div>Gate<b id="h-g">0 / 0</b></div><div>Speed<b id="h-s">0 m/s</b></div><div>Filter error<b id="h-e">0 cm</b></div><div>Wind<b id="h-w">0 m/s</b></div></div>
- </div>
- <form id="panel">
-  <div class="row" id="presets"></div>
-  <div class="two"><label>Course<select id="course"></select></label><label>Laps<select id="laps"><option>1</option><option selected>2</option><option>3</option></select></label></div>
-  <label>Pace <output id="o-pace"></output><input type="range" id="pace" min="0.5" max="2.2" step="0.1"></label>
-  <label>Wind <output id="o-wind"></output><input type="range" id="wind" min="0" max="16" step="1"></label>
-  <label>Gusts up to <output id="o-gust"></output><input type="range" id="gust" min="0" max="14" step="1"></label>
-  <label>Sensor noise <output id="o-noise"></output><input type="range" id="noise" min="0" max="5" step="0.5"></label>
-  <label>Steer using<select id="nav"><option value="ekf">Kalman filter</option><option value="raw">Raw GPS position, no filter</option><option value="truth">Perfect knowledge</option></select></label>
-  <fieldset><legend>Sensors the filter can use</legend><label><input type="checkbox" id="gps">GPS</label><label><input type="checkbox" id="camera">Gate camera</label><label><input type="checkbox" id="baro">Barometer</label><label><input type="checkbox" id="mag">Compass</label><label><input type="checkbox" id="radio">Radio beacons</label></fieldset>
-  <div class="two"><label>Seed<input type="number" id="seed" min="1" max="99999" step="1"></label><label>&nbsp;<button type="button" id="dice" style="width:100%">New seed</button></label></div>
-  <p class="note">Wind, steering and sensors change mid-flight. Everything else restarts the race.</p>
- </form>
-</main>
-<section class="wrap"><h2>What the drone knows</h2><p class="note">Point at a chart to read a moment.</p><div id="charts"></div></section>
-<section class="batch"><div class="wrap"><h2>Would it survive 40 races?</h2><p>Flies the settings above with 40 different seeds: new gusts, noise and motor mismatch each time. Pick any result to watch it.</p>
- <div class="row" style="margin-top:14px"><button class="main" id="run">Run 40 races</button></div><p id="sum" role="status"></p><div id="cells"></div></div></section>
-<section class="wrap"><h2>How it flies itself</h2><ol>
- <li><h3>Sense</h3><p>The motion sensor reports 250 times a second, the gate camera 31, the barometer and compass 25, each radio beacon 21, and GPS 10. All have noise, and most have an offset.</p></li>
- <li><h3>Estimate</h3><p>A 19-state extended Kalman filter tracks position, velocity, attitude and the sensors' own drift. It rejects readings that don't fit.</p></li>
- <li><h3>Plan</h3><p>A minimum-snap racing line runs through every gate centre. Its timing is optimised within thrust, speed and turn-rate limits.</p></li>
- <li><h3>Control</h3><p>A geometric controller tilts the thrust to follow the line. It works out the wind from the drag it feels and leans against it.</p></li>
-</ol></section>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
-<script src="sim/math.js"></script><script src="sim/vehicle.js"></script><script src="sim/ekf.js"></script><script src="sim/guidance.js"></script><script src="sim/control.js"></script><script src="sim/race.js"></script>
-<script src="viewer.js"></script>
+</div>
+
+<form id="sheet" aria-label="Conditions" hidden>
+ <div id="presets"></div>
+ <div id="sliders"></div>
+ <label class="f">Steer using<select id="nav"></select></label>
+ <fieldset id="sensors"><legend>Sensors</legend></fieldset>
+ <div class="two"><label class="f">Laps<select id="laps"><option>1</option><option>2</option><option>3</option></select></label><label class="f">Seed<input id="seed" type="number" min="1" max="99999"></label></div>
+ <button type="button" id="dice" class="plain">New seed</button>
+ <fieldset id="mind"><legend>Learning</legend><label for="learn">Learn from failed tries<input type="checkbox" id="learn" checked></label><button type="button" id="forget" class="plain">Forget what it learned</button></fieldset>
+ <p>Wind, steering and sensors change mid-flight. Everything else restarts the race.</p>
+</form>
+
+<script src="vendor/three-r128/three.min.js"></script>
+<script src="sim/math.js"></script><script src="sim/vehicle.js"></script><script src="sim/ekf.js"></script><script src="sim/filters.js"></script><script src="sim/guidance.js"></script><script src="sim/control.js"></script><script src="sim/damage.js"></script><script src="sim/race.js"></script><script src="sim/learn.js"></script><script src="sim/compare.js"></script>
+<script src="sim/mountain.js"></script><script src="ui/world.js"></script><script src="ui/app.js"></script>
 </body></html>

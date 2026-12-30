@@ -1,6 +1,6 @@
 # Drone race simulator
 
-A simulated quadrotor flies itself through race gates in gusty wind, using only noisy sensors. The browser viewer and the headless tests run the same flight code. No build step and no packages to install.
+A simulated quadrotor flies itself through natural gaps in a desert mountain, in gusty wind, using only noisy sensors. Hitting the rock damages it, and it learns from races it fails. The browser app and the headless tests run the same flight code. No build step and no packages to install.
 
 ## Run it
 
@@ -8,7 +8,7 @@ Open `index.html` in a browser, or serve the folder:
 
     python3 -m http.server 8123
 
-Then visit http://localhost:8123. The page loads three.js and a font from the web.
+Then visit http://localhost:8123. The page works offline: three.js r128 is kept in `vendor/three-r128`, under its own MIT licence. The font, Hanken Grotesk, is in `vendor/hanken-grotesk` under the SIL Open Font License.
 
 Run the tests (Node if installed, otherwise the JavaScript engine built into macOS):
 
@@ -18,20 +18,55 @@ Run the tests (Node if installed, otherwise the JavaScript engine built into mac
 
 | File | Role |
 | --- | --- |
-| `sim/vehicle.js` | Truth: rigid body with RK4 at 500 Hz, motor lag and mismatch, drag, wind, gusts, sensor models |
-| `sim/ekf.js` | 19-state error-state Kalman filter, 250 Hz prediction, chi-square outlier rejection |
+| `sim/vehicle.js` | Truth: rigid body with RK4 at 500 Hz, motor lag and mismatch, drag, wind, gusts, sensor models and their delays |
+| `sim/ekf.js` | 19-state error-state Kalman filter, 250 Hz prediction, chi-square outlier rejection, late readings matched to past states |
+| `sim/filters.js` | Seven other filters that can take the Kalman filter's place |
 | `sim/guidance.js` | Courses and the minimum-snap racing line, with optimised segment times |
 | `sim/control.js` | Geometric attitude controller, wind estimate from drag, motor mixer |
 | `sim/race.js` | Clock, sensor scheduling, gate referee, logging |
-| `viewer.js`, `index.html` | 3D view, controls, charts, 40-race batch |
+| `sim/damage.js` | Contact with solid rock or ground: knocks, wear, scratches, and whether it can take off again |
+| `sim/learn.js` | Debrief after a failed race, and the lessons the next plan uses |
+| `sim/compare.js` | Flies every filter through the same races and tabulates the results |
+| `sim/mountain.js` | The mountain as numbers: a density field that the drone can hit and the 3D view draws |
+| `ui/app.js`, `ui/app.css`, `index.html` | Controls, charts, 40-race trials, filter comparison |
+| `ui/world.js` | 3D scene, drone, damage marks and cameras |
+| `mock-desert/` | An earlier desert design, kept for reference |
 
 **Estimation.** While the drone waits on its pad, the known position and zero speed hold the estimate still. The filter tracks position, velocity, attitude, accelerometer and gyro bias, barometer bias and slow GPS drift. The gate camera measures the vector to a gate at a known position, which corrects position and attitude and exposes the GPS drift. Four radio beacons (ultra-wideband style) at surveyed positions give distances with noise, dropouts and false echoes. Each beacon's fixed offset is measured on the pad before launch.
 
+**Other filters.** All read the same sensors and can be swapped in flight.
+
+- *Unscented Kalman*: the same states, but sends 38 sample points through the real equations instead of using derivatives.
+- *Invariant Kalman*: treats attitude, velocity and position error as one move in 3D space (the Lie group SE2(3)), so its equations depend far less on where the estimate is.
+- *Ensemble Kalman*: flies 100 copies of the drone with made-up noise, and uses how far they disagree as its uncertainty.
+- *LQG*: the extended Kalman filter plus its own steering. A linear quadratic regulator works out the controller's gains from what each error and each effort costs.
+- *Robust Kalman*: the same as the Kalman filter, but trusts a reading less the worse it fits, where the original throws it away.
+- *Complementary*: follows the motion sensor and moves a fixed share of the way toward every other reading. It keeps no measure of its own uncertainty.
+- *Particle*: 1000 weighted guesses at position, velocity and acceleration error. Attitude comes from a complementary filter.
+
+**Sensor delay.** Off by default. The `delay` setting (a slider in the app) scales how late each reading reaches the filter. The filter knows when each reading was taken: it runs its motion back to that moment, compares there, and corrects the present. The Kalman, LQG and robust filters do this inside their own equations; for the others the reading is first brought up to date by the motion since. Set `allowDelay: false` to make it treat every reading as current. The motion sensor's own delay is not corrected, so the estimate trails the drone by that much.
+
 **Guidance.** Segments are 7th-order polynomials, continuous through the 6th derivative. A coordinate search shortens the segment times; a uniform slow-down then enforces thrust, speed and body-rate limits, including the thrust needed to beat drag, with some kept in reserve for corrections. If the drone falls behind, the plan waits for it.
+
+**Learning.** After a failed race the drone works out which gate went wrong, by how much, and whether it misjudged its position or was pushed off its line. It keeps two kinds of lesson and flies again, up to six tries:
+
+- *Aim*, per gate passage: aim off to cancel the miss, up to 2 m each way. This fits the race it came from, where the same errors come back.
+- *Care*, per gate: slow down where it was pushed off its line. This is kept for new seeds on the same course and settings.
+
+This is trial-and-error correction (iterative learning control), not a neural network. The debrief uses the true position, as a crash site would show it; in flight the drone has only its sensors. The checkbox under the seed switches learning off, and the button below it clears what was learned.
+
+**Damage.** A race given `rock`, a function that says where solid ground is, lets the drone hit it. The app does this, using `sim/mountain.js`. Races without it, such as the ones behind the tables below, are flown through plain 2 m square gates and end when the drone clips one.
+
+- A knock pushes the drone off its path and is felt by its motion sensor. Blades wear with contact and snap when hit hard. Worn rotors lift less and shake the motion sensor. Harder knocks can stop a motor, break the gate camera or break the frame.
+- Each scrape leaves a mark on the part of the shell that touched.
+- When it tips over or loses a rotor it cuts its motors and falls. Once still, it checks whether every rotor can lift a quarter of its weight with 35% to spare, whether the frame is sound, and whether there is a clear way back. If so it rolls upright, climbs back to its line and flies on. If not, the race is over.
+- The drone meets the rock at the size it is drawn, twice its real size. The strengths of the parts are estimates, not measurements, and are set at the top of `sim/damage.js`.
 
 **Control.** Position error sets a desired acceleration, which sets thrust and attitude. Planned jerk feeds the body rates forward. The accelerometer minus expected motor thrust gives drag, and drag gives the wind to lean against.
 
 ## Results
+
+These tables use plain gates, not the mountain.
 
 Clean races out of 100: 25 on each course, 2 laps, seeds 701 to 725, none of which were used for tuning.
 
@@ -44,11 +79,66 @@ Clean races out of 100: 25 on each course, 2 laps, seeds 701 to 725, none of whi
 | Gate camera off, everything at maximum | 88 | 27 cm |
 | Gate camera and radio beacons off, 3x noise | 53 | 50 cm |
 
-The gate camera and the beacons back each other up. With both off, nothing corrects slow GPS drift, so with poor sensors the error approaches the size of the gate opening. Steering on raw GPS, or on the motion sensor alone, loses nearly every race.
+Learning from failure, on the same 100 races, by number of tries:
+
+| Case | 1 | 2 | 3 | 4 | 5 | 6 |
+| --- | --- | --- | --- | --- | --- | --- |
+| Gate camera off, everything at maximum | 88 | 98 | 100 | 100 | 100 | 100 |
+| Gate camera and radio beacons off, 3x noise | 53 | 78 | 87 | 95 | 98 | 98 |
+| Raw GPS, no filter | 0 | 0 | 0 | 0 | 0 | 0 |
+
+A retry repeats the same seed, so most of this gain is the drone learning that one race. To see what carries over, it learned on seeds 1 to 30 of each fixed course and then flew 120 races it had never seen (seeds 701 to 740), one try each. With everything at maximum and the camera off, clean races rose from 104 to 113, and races took 4 to 6% longer. With the camera and beacons off they stayed at 61, because drift differs in every race. Raw GPS errors are different on every try, so there is nothing steady to learn.
+
+The gate camera and the beacons back each other up. With both off, nothing corrects slow GPS drift, so with poor sensors the error approaches the size of the gate opening. Steering on raw GPS, or on the motion sensor alone, loses nearly every race. Raw GPS mode with GPS switched off has no fix to steer by, so the drone stays on its pad.
+
+## Comparing filters
+
+In the app, open Trials and choose "All filters" to fly them through the mountain. For plain gates, use Node with any settings from `G.defaults`:
+
+    node tests/compare.js 25 noise=5 camera=false
+
+Clean races out of 100, and filter position error, on the same courses and seeds as above:
+
+| Filter | Default settings | Noise, pace, wind and gusts all at maximum | Gate camera off, 5x noise | Sensors 3x worse than the filter is told |
+| --- | --- | --- | --- | --- |
+| Extended Kalman | 100, 4 cm | 96, 19 cm | 96, 28 cm | 68, 36 cm |
+| Unscented Kalman | 100, 4 cm | 96, 19 cm | 97, 28 cm | 68, 36 cm |
+| Invariant Kalman | 100, 4 cm | 95, 19 cm | 96, 28 cm | 64, 41 cm |
+| Ensemble Kalman | 100, 4 cm | 95, 21 cm | 92, 30 cm | 61, 59 cm |
+| LQG | 100, 4 cm | 92, 19 cm | 96, 28 cm | 72, 35 cm |
+| Robust Kalman | 100, 4 cm | 94, 19 cm | 97, 28 cm | 100, 19 cm |
+| Complementary | 100, 16 cm | 62, 34 cm | 79, 38 cm | 98, 26 cm |
+| Particle | 100, 6 cm | 80, 32 cm | 92, 33 cm | 9, 131 cm |
+
+While the filter knows how noisy its sensors are, all the Kalman variants are close, and ahead of the complementary and particle filters. When the sensors are worse than it was told, most of them reject good readings as outliers and drift, and the robust one keeps flying.
+
+LQG estimates position as the extended filter does. What changes is the flying: it holds the line to 5.8 cm instead of 6.8 cm at default settings, but turns harder, and loses a few more races with everything at maximum. The invariant filter's strength is recovering from a badly wrong starting attitude, which these races never have, because the drone starts from a surveyed pad.
+
+### Sensor delay
+
+These delays, in `G.sensorDelay`, are **guesses**, not measurements of a real drone. GPS follows the default in the PX4 autopilot; the rest are round numbers. Arrivals wait for the next 4 ms flight software tick.
+
+| At 1x | Motion sensor | Compass | Radio beacons | Barometer | Gate camera | GPS |
+| --- | --- | --- | --- | --- | --- | --- |
+| Delay (guessed) | 4 ms | 10 ms | 15 ms | 20 ms | 40 ms | 110 ms |
+
+Clean races out of 100, same seeds and courses as above, with filter position error (RMS). "Maximum" is noise, pace, wind and gusts all at maximum.
+
+| Delay | Default, allowed for | Default, ignored | Maximum, allowed for | Maximum, ignored |
+| --- | --- | --- | --- | --- |
+| None | 100 (4 cm) | 100 (4 cm) | 96 (19 cm) | 96 (19 cm) |
+| 0.5x | not run | 100 (17 cm) | not run | 92 (30 cm) |
+| 1x | 100 (6 cm) | 94 (30 cm) | 93 (21 cm) | 73 (49 cm) |
+| 1.5x | not run | 19 (53 cm) | not run | 41 (66 cm) |
+| 2x | 100 (10 cm) | 3 (67 cm) | 92 (23 cm) | 13 (77 cm) |
+| 3x | 100 (14 cm) | 0 (diverges) | 92 (27 cm) | 0 (98 cm) |
+| 4x | 80 (19 cm) | not run | 7 (30 cm) | not run |
+
+A filter that ignores delay reports far more confidence than it has earned. When delay is allowed for, most of the added error is the uncorrected motion sensor delay, and at 4x (16 ms) the default-settings losses are all on the paddock course.
 
 ## Simplifications
 
 - Gate and beacon positions are known, and so is which gate the camera sees; there is no image processing.
-- Sensors have no delay, and the filter is told the correct noise levels.
+- Sensor delay is off by default. When on, it is fixed for each sensor, with no jitter, and its values are guesses. The filter is told the correct delays, and the correct noise levels unless "Sensors worse than expected" is raised.
 - Drag is the same in every direction. There is no ground effect, propeller wash or battery sag.
 - The drone is drawn at twice its real size. Gate contact uses the real 15 cm radius.

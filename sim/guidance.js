@@ -145,7 +145,20 @@ G.plan = (course, laps, pace, key) => {
     if (room > best) { best = room; tr = c; }
     if (room > 2.4) break search;
   }
+  tr.gateT = tr.t0.slice(1, -1); // when the plan reaches each gate
   if (key) { if (cache.size > 40) cache.clear(); cache.set(key, tr); }
   return tr;
+};
+
+// The racing line, corrected by what past failures taught (see learn.js): `aim` moves the point flown at each gate
+// passage, in metres [left, up] of its centre, and `care` stretches the time spent around each gate.
+G.adapt = (course, laps, pace, key, { aim = [], care = [] }) => {
+  const base = G.plan(course, laps, pace, key), n = course.gates.length;
+  const pts = base.pts.map((p, i) => {
+    const a = aim[i - 1], g = course.gates[(i - 1) % n]; return i === 0 || i === base.n || !a ? p : [p[0] + a[0] * g.l[0], p[1] + a[0] * g.l[1], Math.max(0.8, p[2] + a[1])];
+  });
+  const slow = k => k < 0 ? 1 : care[k % n] || 1, T = base.T.map((t, i) => t * Math.sqrt(slow(i - 1) * slow(i === base.n - 1 ? i - 1 : i)));
+  const raw = new Trajectory(pts, T), x = Math.max(1, raw.slowdown(limits(pace))), tr = x > 1 ? new Trajectory(pts, T.map(t => t * x)) : raw;
+  tr.gateT = tr.t0.slice(1, -1); return tr;
 };
 })();
