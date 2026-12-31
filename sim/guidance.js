@@ -65,6 +65,8 @@ class Trajectory {
     for (let j = k; j < 8; j++) { const f = FACT(j, k) * up * h, c = this.C[8 * i + j]; o[0] += f * c[0]; o[1] += f * c[1]; o[2] += f * c[2]; up *= u; }
     return o;
   }
+  top() { let v = 0; for (let i = 0; i < 200; i++) v = Math.max(v, norm(this.at(this.total * i / 199).v)); return v; } // fastest point, m/s
+  stretch(x) { const t = new Trajectory(this.pts, this.T.map(s => s * x)); t.gateT = t.t0.slice(1, -1); return t; } // the same path, x times slower
   at(t) {
     t = clamp(t, 0, this.total);
     let i = 0; while (i < this.n - 1 && t >= this.t0[i + 1]) i++;

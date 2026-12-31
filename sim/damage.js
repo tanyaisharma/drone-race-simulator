@@ -46,6 +46,8 @@ class Hull {
       }
       q.p = add3(q.p, n, depth * (soft ? 0.1 : 0.6)); q.w = mul(q.w, 1 - 5 * G.DT);
       this.harm(part, at, nb, Math.max(0, -vn), rtmul(R, slip), c, fresh, t, mid);
+      // Flying into the sand ends the flight. A drone already knocked out of the air by rock may still land there and get up again.
+      if ((this.phase === 'fly' || this.phase === 'climb') && this.solid.ground && mid[2] - this.solid.ground(mid[0], mid[1]) < 0.3) { this.grounded = true; return this.race.end('crash', `flew into the ground at ${Math.max(0.1, norm(q.v)).toFixed(1)} m/s`); }
     }
     this.rub = on ? (this.rub || 0) + G.DT : 0;
   }
@@ -113,7 +115,8 @@ class Hull {
       else if (this.phase === 'right' && dt >= 1.1) { const K = this.race.ctl.K; this.race.ctl = new G.Controller(); this.race.ctl.K = K; this.go('climb', t); this.path = null; }
       return;
     }
-    this.contact(q, t);
+    this.contact(q, t); if (this.race.done) return;
+    if (this.solid.ground && q.p[2] < this.solid.ground(q.p[0], q.p[1]) - 0.1) { this.grounded = true; return this.race.end('crash', 'went into the ground'); }
     if (this.phase === 'fall') { // motors off until it lies still
       this.quiet = norm(q.v) < 0.35 && norm(q.w) < 2.5 && this.rub > 0 ? (this.quiet || 0) + G.DT : 0;
       if (this.quiet > 0.35 || dt > 9) { this.pose = { p: q.p.slice(), q: q.q.slice() }; this.turn = null; this.verdict = this.assess(); this.falls[this.falls.length - 1].verdict = this.verdict; this.go('rest', t); }

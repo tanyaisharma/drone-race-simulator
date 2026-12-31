@@ -51,6 +51,7 @@ G.mountain = (c, laps, pace, seed) => {
   const R = { cell: S0, x: x0, y: y0, z: z0, nx, ny, nz, f }; R.at = (x, y, z) => sample(R, x, y, z);
   // solid ground of every kind, for damage.js: rock, valley floor and launch pad
   const s = c.start; R.solid = (x, y, z) => { let v = R.at(x, y, z); if (z < 0.6) v = Math.max(v, H(x, y) - z); if (z < 0.5) { const d = Math.hypot(x - s[0], y - s[1]); if (d < 1.9) v = Math.max(v, Math.min(-0.09 - z, 1.45 - d)); } return v; };
+  R.solid.ground = (x, y) => Math.hypot(x - s[0], y - s[1]) < 1.6 ? -0.09 : H(x, y); // height of the sand, or of the pad
   if (kept.size > 2) kept.delete(kept.keys().next().value); kept.set(key, R); return R;
 };
 G.rock = race => G.mountain(race.course, race.cfg.laps, race.cfg.pace, race.cfg.seed).solid;

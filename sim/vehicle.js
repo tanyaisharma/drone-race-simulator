@@ -39,8 +39,9 @@ class Quad {
     const mix = key => a[key].map((x, i) => (x + 2 * b[key][i] + 2 * c[key][i] + d[key][i]) / 6);
     this.p = add(this.p, mul(mix('p'), dt)); this.v = add(this.v, mul(mix('v'), dt)); this.w = add(this.w, mul(mix('w'), dt));
     this.q = qnorm(this.q.map((x, i) => x + mix('q')[i] * dt));
+    if (this.p[2] > this.pad + 0.8) this.up = true;
     if (!this.free && this.p[2] <= this.pad && this.v[2] <= 0) { // resting on the pad, or hitting the ground
-      if (norm(this.v) > 2) this.crash = 'hit the ground';
+      if (this.up || norm(this.v) > 2) this.crash = 'hit the ground';
       this.p[2] = this.pad; this.v = [0, 0, 0]; this.w = [0, 0, 0];
     }
     // What an ideal accelerometer feels, averaged between readings so that knocks on the pad are not missed.
@@ -83,7 +84,7 @@ G.sensorSpec = {
 // Seconds from a sensor taking a reading to the flight software getting it, at 1x delay.
 // GUESSES, not measurements of any real drone. GPS follows the default in the PX4 autopilot (110 ms); the rest are round
 // numbers for the kind of sensor. Replace them with bench measurements before trusting results that depend on them.
-G.sensorDelay = { imu: 0.004, mag: 0.01, radio: 0.015, baro: 0.02, camera: 0.04, gps: 0.11 };
+G.sensorDelay = { range: 0.02, imu: 0.004, mag: 0.01, radio: 0.015, baro: 0.02, camera: 0.04, gps: 0.11 };
 
 // Holds readings until they are due. Truth is sampled when a reading is taken, so a late reading describes the past.
 class DelayLine {
