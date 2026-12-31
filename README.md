@@ -87,6 +87,7 @@ Through the mountain on Paddock, with learning, up to six tries each. Seeds 201 
 | Lost signals: Storm with 6x noise, no camera or beacons | 3 of 6 | 5 of 6 |
 | No GPS or camera: Storm with 3x noise | 6 of 6 | 6 of 6 |
 | No position signals: no GPS, camera or beacons, no delay | 3 of 6 | 5 of 6 |
+| Good conditions: normal pace, wind 2, gusts 1, half the usual noise, every sensor | 6 of 6 | 6 of 6 |
 
 With everything at maximum, on seeds 101 to 124 shared across the four courses, LQG finished 24 of 24 races, 16 of them first time, and the extended Kalman filter 22, with 9 first time. That is why the presets steer with LQG. The complementary and particle filters fail all of these races: at 25 times normal noise their fixed settings no longer fit.
 

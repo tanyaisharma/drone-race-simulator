@@ -2,11 +2,12 @@
 (() => {
 const G = globalThis.GNC;
 G.steering = { ...Object.fromEntries(Object.entries(G.filters).map(([k, f]) => [k, f.name])), raw: 'Raw GPS, no filter', truth: 'Perfect knowledge' };
-// The conditions the app offers. LQG steers, because it finished most often in the worst of them. Every one is hard on purpose, and tests/tests.js flies them all. The app opens on the first.
+// The conditions the app offers. LQG steers, because it finished most often in the worst of them. All but the last are hard on purpose, and tests/tests.js flies them all. The app opens on the first.
 const HARD = { nav: 'lqg', pace: 2.2, wind: 16, gust: 14, delay: 4 };
 G.presets = {
   'Everything maxed': { ...HARD, noise: 5, surprise: 5 }, 'Storm': HARD, 'Bad sensors': { ...HARD, noise: 3, surprise: 5 }, 'Lost signals': { ...HARD, camera: false, radio: false, noise: 2, surprise: 3 },
   'No GPS or camera': { ...HARD, gps: false, camera: false, noise: 3 }, 'No position signals': { ...HARD, delay: 0, gps: false, camera: false, radio: false },
+  'Good conditions': { nav: 'lqg', pace: 1, wind: 2, gust: 1, noise: 0.5 },
 };
 // `queue` lists the races, every filter on one seed before the next seed. Call fly() for each, and table() at any point.
 G.comparison = (cfg, seeds, kinds = Object.keys(G.steering)) => {

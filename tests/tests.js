@@ -255,7 +255,7 @@ const suites = {
   unit: () => { unit(); regress(); delays(); catchUp(); },
   learning, damage, mountain, limits,
   worst1: () => worst('paddock'), worst2: () => worst('slalom'), worst3: () => worst('tower'), worst4: () => worst('random'),
-  presets1: () => { for (const n of ['Storm', 'Bad sensors', 'Lost signals']) preset(n); }, presets2: () => { preset('No GPS or camera'); finishes('No position signals', G.presets['No position signals'], six, 3); },
+  presets1: () => { for (const n of ['Storm', 'Bad sensors', 'Lost signals']) preset(n); }, presets2: () => { preset('No GPS or camera'); finishes('No position signals', G.presets['No position signals'], six, 3); finishes('Good conditions', G.presets['Good conditions'], six, 6); },
   lateRaces,
   noisy: () => { for (const c of all) mc(`noise 5x, ${c}`, { course: c, noise: 5 }, o => o.clean >= 0.95 && o.nees < 4.5); },
   fastRandom: () => mc('pace 2.2x, random', { course: 'random', pace: 2.2 }, o => o.clean >= 0.95 && o.nees < 4.5),
