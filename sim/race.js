@@ -42,9 +42,11 @@ class Race {
     const A = this.still; A.push([...z.a, ...z.w]); if (A.length < 125) return; // half a second
     const S = G.sensorSpec; let s = 0; for (let i = 0; i < 6; i++) { const m = A.reduce((t, x) => t + x[i], 0) / A.length; s += A.reduce((t, x) => t + (x[i] - m) ** 2, 0) / (A.length - 1) / (i < 3 ? S.acc : S.gyro) ** 2 / 6; }
     this.still = null; const k = Math.sqrt(s); if (Math.abs(k - this.cfg.noise) < 0.25 * Math.max(this.cfg.noise, 0.4)) return;
-    this.trust = k; const top = this.traj.top(), can = CAN / k; if (this.feel && this.cfg.feel && top > can) { this.slowed = top / can; this.traj = this.traj.stretch(this.slowed); }
+    this.trust = k; const slow = this.slowdown(k); if (slow > 1) { this.slowed = slow; this.traj = this.traj.stretch(slow); }
     const cal = this.ekf.cal; this.ekf = null; this.kind = null; this.useFilter(this.cfg.nav); for (let i = 0; i < 4; i++) this.ekf.cal[i].push(...cal[i]);
   }
+  // How many times slower than planned it should fly with sensors k times noisier than normal
+  slowdown(k) { return this.feel && this.cfg.feel ? Math.max(1, this.traj.top() / (CAN / k)) : 1; }
   estimate() {
     const e = this.ekf, q = this.quad, nav = this.cfg.nav;
     if (nav === 'truth') return { p: q.p, v: q.v, q: q.q, w: q.w, sf: q.sf };

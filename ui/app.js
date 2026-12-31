@@ -46,8 +46,9 @@ const fly = go => {
   next = null; race = new G.Race({ ...cfg, rock: G.rock, lessons: $('learn').checked ? lessons : null }); race.calm = calm; acc = 0; fixes = []; path = []; lastFix = null; playing = go; $('debrief').hidden = true; world?.load(race); world?.scars(tried);
   const g = race.course.gates; let len = 0, a = race.traj.at(race.traj.t0[1]).p, top = 0; const end = race.traj.t0[g.length] + (cfg.laps > 1 ? race.traj.T[g.length] : 0);
   for (let i = 1; i <= 400; i++) { const x = race.traj.at(race.traj.t0[1] + (end - race.traj.t0[1]) * i / 400); len += norm(sub(x.p, a)); a = x.p; top = Math.max(top, norm(x.v)); }
+  const slow = cfg.surprise > 1 && race.cfg.check ? race.slowdown(cfg.noise * cfg.surprise) : 1; // the drone finds this out on its pad
   $('name').textContent = race.course.name;
-  $('facts').innerHTML = [['Gaps', g.length], ['Lap', len.toFixed(0) + ' m'], ['Highest', Math.max(...g.map(x => x.p[2])).toFixed(1) + ' m'], ['Top speed', top.toFixed(1) + ' m/s'], ['Planned time', finishT().toFixed(1) + ' s']].map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('');
+  $('facts').innerHTML = [['Gaps', g.length], ['Lap', len.toFixed(0) + ' m'], ['Highest', Math.max(...g.map(x => x.p[2])).toFixed(1) + ' m'], ['Top speed', (top / slow).toFixed(1) + ' m/s'], ['Planned time', (finishT() * slow).toFixed(1) + ' s']].map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('');
   $('line').innerHTML = '<i></i>' + Array.from({ length: race.total }, (_, i) => `<u class="${(i + 1) % g.length ? '' : 'lap'}" style="left:calc(${race.traj.t0[i + 1] / finishT() * 100}% - 1px)"></u>`).join('');
   const P = Array.from({ length: 160 }, (_, i) => race.traj.at(finishT() * i / 159).p); $('map').setAttribute('viewBox', '-33 -22 66 44');
   $('map').innerHTML = `<path vector-effect="non-scaling-stroke" d="${curve(P.map(p => [+p[0].toFixed(2), +(-p[1]).toFixed(2)]))}"/>${g.map(x => `<circle cx="${x.p[0]}" cy="${-x.p[1]}" r=".9"/>`).join('')}<circle class="me" r="1.7" vector-effect="non-scaling-stroke"/>`;
