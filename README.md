@@ -2,6 +2,8 @@
 
 A simulated quadrotor flies itself through natural gaps in a desert mountain, in gusty wind, using only noisy sensors. Hitting the rock damages it, and it learns from races it fails. The app opens with every setting at its worst. The browser app and the headless tests run the same flight code. No build step and no packages to install.
 
+**[Fly it in your browser](https://tanyaisharma.github.io/drone-race-simulator/)**
+
 ## Run it
 
 Open `index.html` in a browser, or serve the folder:
@@ -159,7 +161,7 @@ Clean races out of 100, same seeds and courses as above, with filter position er
 | 1.5x | not run | 19 (53 cm) | not run | 41 (66 cm) |
 | 2x | 100 (10 cm) | 3 (67 cm) | 93 (24 cm) | 13 (77 cm) |
 | 3x | 100 (14 cm) | 0 (diverges) | 88 (27 cm) | 0 (98 cm) |
-| 4x | D4 | not run | 86 (31 cm) | not run |
+| 4x | 100 (19 cm) | not run | 86 (31 cm) | not run |
 
 A filter that ignores delay reports far more confidence than it has earned. When delay is allowed for, most of the added error is the uncorrected motion sensor delay, which the controller makes up for from its own motor commands.
 
